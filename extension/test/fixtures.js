@@ -27,7 +27,8 @@ const FIXTURES = {
   // LinkedIn: la lista sta in un iframe (non incluso nel salvataggio): 'resultFrame' e' opzionale, 'page' e' la ricerca senza lista
   workday: { result: 'workday-leonardo.html', detail: 'workday-leonardo-job-detail.html' },
   indeed: { result: 'indeed-result.html', detail: 'indeed-job-detail.html' },
-  linkedin: { resultFrame: 'linkedin-result-frame.html', page: 'linkedin-page.html', detail: 'linkedin-job-detail-page.html' }
+  // 'searchResults' = nuova interfaccia SDUI /jobs/search-results/ (lista nel documento principale)
+  linkedin: { resultFrame: 'linkedin-result-frame.html', page: 'linkedin-page.html', detail: 'linkedin-job-detail-page.html', searchResults: 'linkedin-search-results.html' }
 };
 
 const skip = (what) => console.log('SALTATO: ' + what + ' non trovato/a (cercato in: ' + DIRS.join(', ') + '; impostare SCRAPER_FIXTURES).');

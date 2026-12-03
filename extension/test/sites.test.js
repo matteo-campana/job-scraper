@@ -61,7 +61,7 @@ function test(name, fn) {
     assert.equal(li.jobIdFromUrl('https://www.totaljobs.com/job/x/y-job108060738'), '');
     assert.equal(li.companyIdFromUrl('https://www.linkedin.com/company/bip-global/life/'), 'bip-global');
     assert.equal(li.paging, 'dom');
-    assert.equal(li.maxConcurrency, 2);
+    assert.equal(li.maxConcurrency, 50);
     assert.ok(li.pause[0] >= 1000 && li.maxPages <= 40 && li.note);
     assert.equal(Sites.byId('stepstone').paging, undefined, 'StepStone non definisce ganci');
     assert.equal(Sites.byId('totaljobs').paging, undefined);

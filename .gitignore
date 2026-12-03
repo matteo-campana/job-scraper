@@ -11,5 +11,6 @@ linkedin-job-detail-page.html
 indeed-result.html
 indeed-job-detail.html
 linkedin-result-frame.html
+linkedin-search-results.html
 *.saved.html
 example/**/*

@@ -21,7 +21,7 @@ importScripts('selectors.js', 'sites.js');
 const CONTENT_FILES = ['selectors.js', 'sites.js', 'match.js', 'companies.js', 'content.js'];
 
 const DEFAULT_PROFILE = { skills: '', years: '', position: '', salaryMin: '', salaryMax: '', locations: '', remote: false };
-const DEFAULT_OPTIONS = { concurrency: 5, enrich: false, companyDetails: true, highlight: true };
+const DEFAULT_OPTIONS = { concurrency: 50, enrich: false, companyDetails: true, highlight: true };
 
 chrome.runtime.onInstalled.addListener(async () => {
   const cur = await chrome.storage.local.get(['profile', 'options']);

@@ -16,6 +16,8 @@
  *   detectPageType(doc, c)  'results' | 'detail' | null (null = logica standard)
  *   parseDetail(doc, url)   parser del dettaglio alternativo
  *   jobIdFromCard(card)     ID annuncio dalla card (prima di id e URL)
+ *   parseCard(card)         campi della card letti dal sito stesso (null = solo selettori); i valori non vuoti vincono
+ *   totalResults(root)      numero di risultati quando nessun selettore results.totalCount lo trova
  *   findCard(doc, id)       card di un annuncio nella pagina (per i badge)
  *   cleanTitle, canonicalUrl, splitLocation, countryFromLocation, isPlaceholder
  *   maxConcurrency, pause, maxPages, note
@@ -85,11 +87,85 @@
   //    (componentkey "JobDetails_AboutTheJob_<id>", data-sdui-component, document.title). Verificato su pagina salvata.
   //  - Lista (/jobs/search/, interfaccia "ember", dentro l'iframe interop-iframe): verificata su
   //    example/linkedin-result-frame.html. Le card non ancora visibili sono segnaposto vuoti (isPlaceholder).
-  //    La variante SDUI /jobs/search-results/ NON è verificata: aggiornare qui se non trova card.
+  //  - Lista SDUI (/jobs/search-results/, interfaccia dal 2026-12, nel documento principale): classi offuscate,
+  //    card SENZA link (URL ricostruito dall'ID). Appigli: componentkey="job-card-component-ref-<id>" (due nodi
+  //    annidati con la stessa chiave: solo l'esterno ha role="button"), data-testid della paginazione.
+  //    Campi letti dai <p> della card (linkedinSduiCard). Markup ricavato da un'analisi della pagina reale,
+  //    verificato su lista sintetica: aggiornare qui se non trova card.
   // ---------------------------------------------------------------
   const LI_FRAME = 'iframe[data-testid="interop-iframe"]';
-  const LI_CARD = 'li[data-occludable-job-id], [data-occludable-job-id], div[data-job-id]';
+  const LI_SDUI_CARD = 'div[role="button"][componentkey^="job-card-component-ref-"]';
+  const LI_SDUI_PREFIX = 'job-card-component-ref-';
+  const LI_CARD = LI_SDUI_CARD + ', li[data-occludable-job-id], [data-occludable-job-id], div[data-job-id]';
   const liText = (e) => (e ? e.textContent.replace(/\s+/g, ' ').trim() : '');
+  const liSduiId = (card) => {
+    const k = (card && card.getAttribute && card.getAttribute('componentkey')) || '';
+    return k.startsWith(LI_SDUI_PREFIX) && /^\d+$/.test(k.slice(LI_SDUI_PREFIX.length)) ? k.slice(LI_SDUI_PREFIX.length) : '';
+  };
+
+  /** Testi dei nodi di testo foglia (il titolo è duplicato: copia per screen reader + copia visibile). */
+  function liLeafTexts(el) {
+    const out = [];
+    const walk = (n) => {
+      for (let c = n.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3) { const t = c.nodeValue.replace(/\s+/g, ' ').trim(); if (t) out.push(t); }
+        else if (c.nodeType === 1 && !/^(style|script|svg|template)$/i.test(c.nodeName)) walk(c);
+      }
+    };
+    if (el) walk(el);
+    return out;
+  }
+
+  const LI_VERIFIED = /\((?:offerta di lavoro verificata|verified job)\)/i;
+  const LI_POSTED = /\b(fa|ago)\s*$/i;
+  const LI_BADGES = [
+    [/^(visualizzata|viewed)$/i, 'Visualizzata'],
+    [/^(candidatura semplice|easy apply)$/i, 'Candidatura semplice'],
+    [/^(invia una delle prime candidature|be an early applicant)$/i, 'Tra i primi candidati'],
+    [/^(promossa|promoted)$/i, 'Promossa']
+  ];
+
+  /** Card SDUI → { title, company, location, postedAt, badges, verified } (null se non è una card SDUI). */
+  function linkedinSduiCard(card) {
+    if (!liSduiId(card)) return null;
+    // posizionale (titolo, azienda, luogo, meta…): i <p> vuoti restano al loro posto per non spostare i campi
+    const ps = Array.from(card.querySelectorAll('p')).filter((p) => !p.querySelector('p')).map(liLeafTexts);
+    const first = ps[0] || [];
+    let title = first.length ? first[first.length - 1] : '';
+    const verified = first.some((t) => LI_VERIFIED.test(t));
+    title = title.replace(LI_VERIFIED, '').trim();
+    if (!title) {
+      const b = card.querySelector('button[aria-label^="Ignora offerta di lavoro "], button[aria-label^="Dismiss "]');
+      const al = b ? b.getAttribute('aria-label') : '';
+      title = al.replace(/^Ignora offerta di lavoro\s+/i, '').replace(/^Dismiss\s+(.*?)\s+job$/i, '$1').trim();
+    }
+    const badges = [];
+    let postedAt = '';
+    for (const texts of ps.slice(3)) {
+      const t = texts.join(' ');
+      if (!t || /^[·•]$/.test(t)) continue;
+      if (!postedAt && texts.some((x) => LI_POSTED.test(x))) { postedAt = texts[texts.length - 1]; continue; }
+      const hit = LI_BADGES.find(([re]) => re.test(t));
+      if (hit) badges.push(hit[1]);
+    }
+    return {
+      title,
+      company: (ps[1] || []).join(' '),
+      location: (ps[2] || []).join(' '),
+      postedAt, badges, verified
+    };
+  }
+
+  /** "249 risultati" / "1.234 results": primo testo foglia di <main> con il conteggio. */
+  function linkedinTotalResults(root) {
+    const scope = (root.querySelector && root.querySelector('main')) || root;
+    for (const el of scope.querySelectorAll('h1,h2,h3,p,span,div')) {
+      if (el.firstElementChild) continue;
+      const m = liText(el).match(/^([\d.,]+)\+?\s+(?:risultat[oi]|results?)$/i);
+      if (m) return parseInt(m[1].replace(/[.,]/g, ''), 10) || null;
+    }
+    return null;
+  }
   const liJobId = (u) => {
     const x = String(u || '');
     const m = x.match(/\/jobs\/view\/(?:[^/?#]*-)?(\d{5,})/) || x.match(/[?&]currentJobId=(\d+)/);
@@ -391,7 +467,7 @@
       // --- ganci (vedi intestazione)
       paging: 'dom',
       getRoot: linkedinRoot,
-      maxConcurrency: 2,
+      maxConcurrency: 50,
       pause: [1500, 3500],
       maxPages: 40, // LinkedIn mostra al massimo ~1000 risultati
       note: 'LinkedIn: lettura guidata (scorre la lista e clicca "Avanti"). Tieni la scheda aperta sulla ricerca; ci vogliono alcuni secondi a pagina.',
@@ -402,7 +478,11 @@
         return null;
       },
       parseDetail: linkedinDetail,
+      parseCard: linkedinSduiCard,
+      totalResults: linkedinTotalResults,
       jobIdFromCard(card) {
+        const sdui = liSduiId(card);
+        if (sdui) return sdui;
         const own = card.getAttribute('data-occludable-job-id') || card.getAttribute('data-job-id');
         if (own) return own;
         const inner = card.querySelector('[data-job-id]');
@@ -410,13 +490,18 @@
       },
       findCard(doc, id) {
         const root = linkedinRoot(doc);
-        return root.querySelector('[data-occludable-job-id="' + id + '"]') || root.querySelector('[data-job-id="' + id + '"]');
+        return root.querySelector('div[role="button"][componentkey="' + LI_SDUI_PREFIX + id + '"]')
+          || root.querySelector('[data-occludable-job-id="' + id + '"]') || root.querySelector('[data-job-id="' + id + '"]');
       },
       // il titolo nella card compare due volte (testo visibile + testo per screen reader)
       cleanTitle(t) { const m = String(t || '').match(/^(.+?)\s*\1$/); return m ? m[1] : t; },
       canonicalUrl(url, id) { return id ? 'https://www.linkedin.com/jobs/view/' + id + '/' : url; },
-      // LinkedIn disegna il contenuto della card solo quando è visibile: fuori schermo resta <li data-occludable-job-id><!----></li>
-      isPlaceholder(card) { return !card.querySelector('.job-card-container, a[href*="/jobs/view/"]'); },
+      // LinkedIn disegna il contenuto della card solo quando è visibile: fuori schermo resta <li data-occludable-job-id><!----></li>.
+      // Card SDUI: nessun link, è vuota se non ha ancora testi nei <p>.
+      isPlaceholder(card) {
+        if (liSduiId(card)) return !Array.from(card.querySelectorAll('p')).some((p) => liText(p));
+        return !card.querySelector('.job-card-container, a[href*="/jobs/view/"]');
+      },
       // "Roma, Lazio, Italia (In sede)" → luogo + modalità
       splitLocation(loc) {
         const m = String(loc || '').match(/^(.*?)\s*\(([^)]*)\)\s*$/);
@@ -429,8 +514,8 @@
 
       selectors: mergeSelectors(BASE, {
         results: {
-          container: ['.scaffold-layout__list', '.jobs-search-results-list', 'main'],
-          card: ['li[data-occludable-job-id]', 'div[data-job-id]', '[data-occludable-job-id]'],
+          container: ['[componentkey="SearchResultsMainContent"]', '.scaffold-layout__list', '.jobs-search-results-list', 'main'],
+          card: [LI_SDUI_CARD, 'li[data-occludable-job-id]', 'div[data-job-id]', '[data-occludable-job-id]'],
           title: ['a.job-card-list__title--link strong', 'a.job-card-container__link strong', 'a.job-card-list__title--link', 'a.job-card-container__link', 'a[href*="/jobs/view/"]'],
           company: ['.artdeco-entity-lockup__subtitle span', '.artdeco-entity-lockup__subtitle', '.job-card-container__primary-description'],
           companyLink: [],
@@ -444,11 +529,13 @@
           totalCount: ['.jobs-search-results-list__subtitle span', '.jobs-search-results-list__subtitle'],
           // contiene "Pagina 1 di 13" e il pulsante Avanti. Tutto SCOPED a .jobs-search-pagination: nel pannello di dettaglio
           // esistono altri pulsanti con "Avanti" (es. "Foto dell'azienda - Avanti") che non vanno mai cliccati.
-          pagination: ['.jobs-search-pagination'],
+          // SDUI: [data-testid="pagination-controls-list"], senza "Pagina N di M" (si usa ?start=). "Avanti" esiste solo
+          // come "…-next-button-visible": sull'ultima pagina manca.
+          pagination: ['.jobs-search-pagination', '[data-testid="pagination-controls-list"]'],
           paginationStatus: [],
           excludeAncestor: [],
-          nextButton: ['.jobs-search-pagination button.jobs-search-pagination__button--next', '.jobs-search-pagination button[aria-label="Visualizza pagina successiva"]', '.jobs-search-pagination button[aria-label*="successiva"]', '.jobs-search-pagination button[aria-label="View next page"]'],
-          scrollContainer: ['.scaffold-layout__list', '.jobs-search-results-list']
+          nextButton: ['.jobs-search-pagination button.jobs-search-pagination__button--next', '.jobs-search-pagination button[aria-label="Visualizza pagina successiva"]', '.jobs-search-pagination button[aria-label*="successiva"]', '.jobs-search-pagination button[aria-label="View next page"]', '[data-testid="pagination-controls-next-button-visible"]'],
+          scrollContainer: ['[componentkey="SearchResultsMainContent"]', '.scaffold-layout__list', '.jobs-search-results-list']
         }
       })
     },
@@ -469,7 +556,7 @@
 
       // --- ganci (vedi intestazione)
       paging: 'more', // la ricerca mostra pochi annunci e il resto arriva col pulsante "Mostra più annunci"
-      maxConcurrency: 2,
+      maxConcurrency: 50,
       pause: [1500, 3500],
       maxPages: 40, // clic massimi su "Mostra più annunci"
       note: 'Indeed: lettura guidata (preme "Mostra più annunci" finché ce ne sono). Tieni la scheda aperta sulla ricerca; ci vuole qualche secondo per clic.',
@@ -543,7 +630,7 @@
       pageSize: 20,
       fixedCompany: WD_COMPANY,
       fetchDetails: false,
-      maxConcurrency: 2,
+      maxConcurrency: 50,
       pause: [1500, 3500],
       maxPages: 60,
       note: 'Leonardo (Workday): lettura guidata (clicca "next" pagina per pagina). Tieni la scheda aperta sulla ricerca; il dettaglio degli annunci non viene scaricato.',

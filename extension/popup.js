@@ -109,7 +109,7 @@
   // ---------------------------------------------------------------
   function readOptions() {
     return {
-      concurrency: Math.min(viewSite.maxConcurrency || 10, Math.max(1, parseInt($('concurrency').value, 10) || 5)),
+      concurrency: Math.min(viewSite.maxConcurrency || 50, Math.max(1, parseInt($('concurrency').value, 10) || 50)),
       enrich: $('enrich').checked,
       companyDetails: $('companyDetails').checked,
       highlight: $('highlight').checked
@@ -400,7 +400,7 @@
 
   /** Alcuni siti (LinkedIn) accettano poche richieste in parallelo: il campo non supera il loro massimo. */
   function applyConcurrencyLimit() {
-    const max = viewSite.maxConcurrency || 10;
+    const max = viewSite.maxConcurrency || 50;
     $('concurrency').max = max;
     if (parseInt($('concurrency').value, 10) > max) $('concurrency').value = max;
   }
@@ -424,7 +424,7 @@
 
     fillProfile(profile);
     if (options) {
-      $('concurrency').value = options.concurrency || 5;
+      $('concurrency').value = options.concurrency || 50;
       $('enrich').checked = !!options.enrich;
       $('companyDetails').checked = options.companyDetails !== false;
       $('highlight').checked = options.highlight !== false;

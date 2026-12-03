@@ -317,18 +317,18 @@ const rows = (doc, id = 'table') => doc.querySelector(`#${id} tbody`).rows;
     assert.equal(d.getElementById('siteChip').textContent, 'LinkedIn');
     assert.equal(d.getElementById('siteNote').hidden, false);
     assert.match(d.getElementById('siteNote').textContent, /lettura guidata/);
-    assert.equal(d.getElementById('concurrency').max, '2');
-    assert.equal(d.getElementById('concurrency').value, '2', 'opzioni salvate con 7 → ridotte al massimo del sito');
-    d.getElementById('concurrency').value = '9';
+    assert.equal(d.getElementById('concurrency').max, '50');
+    assert.equal(d.getElementById('concurrency').value, '7', 'opzioni salvate con 7: sotto il massimo del sito, restano');
+    d.getElementById('concurrency').value = '99';
     d.getElementById('btnScrape').click();
     await tick();
-    assert.equal(li.sent.find((m) => m.type === 'START_SCRAPE').options.concurrency, 2);
+    assert.equal(li.sent.find((m) => m.type === 'START_SCRAPE').options.concurrency, 50, 'oltre il massimo → 50');
     d.getElementById('btnJson').click();
     assert.match(li.downloads[0], /^linkedin-/);
 
     const ss = await openPopup(init, { activeSite: 'stepstone' });
     assert.equal(ss.doc.getElementById('siteNote').hidden, true);
-    assert.equal(ss.doc.getElementById('concurrency').max, '10');
+    assert.equal(ss.doc.getElementById('concurrency').max, '50');
     assert.equal(ss.doc.getElementById('concurrency').value, '7');
   });
 

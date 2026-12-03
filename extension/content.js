@@ -215,6 +215,12 @@
         currency: '',
         contractType: '', workType: '', description: '', requirements: ''
       };
+      const own = SITE.parseCard ? SITE.parseCard(card) : null; // card senza selettori stabili (LinkedIn SDUI)
+      if (own) {
+        for (const k of ['title', 'company', 'location', 'postedAt']) if (own[k]) job[k] = own[k];
+        if (own.badges && own.badges.length) job.badges = own.badges;
+        if (own.verified) job.verified = true;
+      }
       job.currency = job.salary ? Match.detectCurrency(job.salary, SITE.currency) : '';
       if (SITE.fixedCompany && !job.company) { // career site aziendale: le card non riportano il nome
         job.company = SITE.fixedCompany.name;
@@ -480,7 +486,7 @@
     await Promise.all(Array.from({ length: Math.min(concurrency, items.length) || 1 }, worker));
   }
 
-  const clampConcurrency = (n) => Math.min(10, Math.max(1, parseInt(n, 10) || 5));
+  const clampConcurrency = (n) => Math.min(50, Math.max(1, parseInt(n, 10) || 50));
 
   /** Tetto di sicurezza sul numero di pagine di una ricerca. */
   const MAX_PAGES = 200;
@@ -498,12 +504,12 @@
   }
 
   async function scrapeSearch(options) {
-    const opts = { concurrency: 5, enrich: false, companyDetails: true, highlight: true, ...options };
+    const opts = { concurrency: 50, enrich: false, companyDetails: true, highlight: true, ...options };
     opts.concurrency = clampConcurrency(opts.concurrency);
     const warnings = [];
     const href = location.href;
     useSite(siteFromUrl(href));
-    opts.concurrency = Math.min(opts.concurrency, SITE.maxConcurrency || 10);
+    opts.concurrency = Math.min(opts.concurrency, SITE.maxConcurrency || 50);
 
     const { profile = {} } = await chrome.storage.local.get('profile');
     if (SITE.paging === 'dom') return scrapeByDriving(opts, warnings, href, profile);
@@ -590,6 +596,7 @@
           job.workType = d.workType || job.workType;
           job.salary = job.salary || d.salary;
           job.currency = job.currency || d.currency || '';
+          job.postedAt = job.postedAt || d.postedAt || ''; // LinkedIn: le card "Visualizzata" non mostrano la data
           job.description = d.description;
           job.requirements = d.requirements;
           job.benefits = d.benefits;
@@ -682,15 +689,23 @@
   /**
    * Le card si riempiono solo quando sono visibili (fuori schermo sono segnaposto vuoti): si scorre la lista
    * finché sono tutte piene; se il numero di card piene non cresce più per 3 giri ci si ferma.
+   * Con tutte le card piene si porta lo scroller in fondo una volta: una colonna "lazy" (LinkedIn SDUI) può
+   * aggiungerne altre; ci si ferma quando il numero di card non cresce più.
    */
   async function loadAllCards(root, timing) {
     const sc = queryFirst(root, SEL.results.scrollContainer || []);
     const real = (c) => !(SITE.isPlaceholder && SITE.isPlaceholder(c));
-    let prev = -1, stable = 0;
+    let prev = -1, stable = 0, atEnd = -1;
     for (let k = 0; k < 25 && !state.cancel; k++) {
       const cards = queryAllFirst(root, SEL.results.card);
       const filled = cards.filter(real).length;
-      if (filled === cards.length) break;
+      if (filled === cards.length) {
+        if (!sc || cards.length === atEnd) break;
+        atEnd = cards.length;
+        sc.scrollTop = sc.scrollHeight;
+        await sleep(timing.scroll);
+        continue;
+      }
       stable = filled === prev ? stable + 1 : 0;
       if (stable >= 3) break;
       prev = filled;
@@ -710,7 +725,8 @@
 
     let root = rootNow();
     const countEl = queryFirst(root, SEL.results.totalCount);
-    const totalResults = countEl ? parseInt(visibleText(countEl).replace(/\D/g, ''), 10) || null : null;
+    const totalResults = (countEl ? parseInt(visibleText(countEl).replace(/\D/g, ''), 10) || null : null)
+      || (SITE.totalResults ? SITE.totalResults(root) : null);
     const info0 = readPageInfo(root);
     let start = 0;
     try { start = parseInt(new URL(href).searchParams.get('start'), 10) || 0; } catch (e) { /* noop */ }

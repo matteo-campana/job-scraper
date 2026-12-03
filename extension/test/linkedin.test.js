@@ -375,13 +375,13 @@ const drivingTests = async () => {
   } else skip(FX.linkedin.resultFrame + ' (test end-to-end sulla lista reale)');
 
   if (fixturePath(FX.linkedin.detail)) {
-    await test('guidata + dati aziende: un dettaglio per azienda, a ritmo ridotto (max 2 in parallelo), link LinkedIn dell\'azienda', async () => {
+    await test('guidata + dati aziende: un dettaglio per azienda, in parallelo entro la concorrenza richiesta, link LinkedIn dell\'azienda', async () => {
       const b = boot({ pages: 1, enrichHtml: readFixture(FX.linkedin.detail) });
       b.send({ type: 'SCRAPE', options: { ...OPTS, companyDetails: true, concurrency: 10 } });
       const st = await b.finished();
       assert.equal(st.status, 'done', st.text);
       assert.equal(b.fetched.length, 2, 'due aziende (Acme, Beta) → due dettagli');
-      assert.ok(b.maxInFlight() <= 2, 'in volo: ' + b.maxInFlight());
+      assert.ok(b.maxInFlight() <= 10, 'in volo: ' + b.maxInFlight());
       assert.ok(b.fetched.every((u) => /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/$/.test(u)), b.fetched.join(' '));
       const r = b.store['results:linkedin'];
       const acme = r.companies.find((c) => c.name === 'Acme Spa');
@@ -391,6 +391,237 @@ const drivingTests = async () => {
       assert.equal(acme.city, 'Roma');
     });
   }
+};
+
+// ---------------------------------------------------------------
+// Nuova interfaccia SDUI (/jobs/search-results/): markup sintetico ricavato dall'analisi della pagina reale
+// (componentkey, data-testid, titolo duplicato per screen reader, card senza link, paginazione data-testid).
+// ---------------------------------------------------------------
+const SDUI_URL = 'https://www.linkedin.com/jobs/search-results/?keywords=%22Cloud%20Engineer%22&geoId=105773754';
+
+const VARIANTS = [
+  { loc: 'Bucarest, Romania (In sede)', verified: true, meta: [['Pubblicata 2 settimane fa', '2 settimane fa'], ['·'], ['Candidatura semplice']] },
+  { loc: 'Bucarest', verified: false, meta: [['Visualizzata']] },
+  { loc: 'Cluj-Napoca, Romania (Ibrido)', verified: true, meta: [['Pubblicata 3 giorni fa', '3 giorni fa'], ['·'], ['Invia una delle prime candidature']] },
+  { loc: 'Romania (Da remoto)', verified: false, meta: [['Promossa']] }
+];
+const sduiId = (p, k) => String(4484700000 + p * 100 + k);
+
+/** Card SDUI: wrapper esterno role="button" + interno con lo stesso componentkey. `empty` = card non ancora disegnata. */
+function sduiCard(id, k, { empty = false } = {}) {
+  const key = `job-card-component-ref-${id}`;
+  if (empty) return `<div role="button" tabindex="0" componentkey="${key}"><div componentkey="${key}"></div></div>`;
+  const v = VARIANTS[k % VARIANTS.length];
+  const title = `Cloud Engineer ${id}`;
+  const sr = v.verified ? `${title} (offerta di lavoro verificata)` : title;
+  const meta = v.meta.map((texts) => `<p>${texts.map((t, i) => `<span${i ? ' aria-hidden="true"' : ''}>${t}</span>`).join('')}</p>`).join('');
+  return `<div role="button" tabindex="0" componentkey="${key}"><div componentkey="${key}" class="ifxkpo ifxjgs">` +
+    `<figure aria-hidden="true"><svg></svg><img src="https://media.licdn.com/dms/image/company-logo_100_100/x.png"></figure>` +
+    `<div><p><span class="a1b2">${sr}</span><span aria-hidden="true">${title}</span></p>` +
+    `<p>${k % 2 ? 'ENGIE Romania' : 'ThunderSoft'}</p><p>${v.loc}</p>` +
+    `<button aria-label="Ignora offerta di lavoro ${title}"><svg></svg></button></div>` +
+    `<div>${meta}</div></div></div><div class="sep"></div>`;
+}
+
+const sduiCards = (p, n, from = 0) => Array.from({ length: n - from }, (_, i) => sduiCard(sduiId(p, from + i), from + i)).join('');
+
+/** Pagina SDUI: conteggio, lista scrollabile, paginazione; "Avanti" decoy nel pannello di dettaglio. */
+function sduiHtml({ total, cards, next = true }) {
+  return `<html><head><title>Ricerca | LinkedIn</title></head><body><main>
+    <div class="x1"><div class="x2"><p>${total} risultati</p></div></div>
+    <div componentkey="SearchResultsMainContent"><div data-testid="lazy-column">${cards}</div>
+      <div><ul data-testid="pagination-controls-list"><li><button data-testid="pagination-indicator-0">1</button></li>
+        <li><button data-testid="pagination-indicator-1">2</button></li></ul>
+        <button data-testid="pagination-controls-prev-button-hidden">Indietro</button>
+        ${next ? '<button data-testid="pagination-controls-next-button-visible">Avanti</button>' : ''}</div></div>
+    <div><div componentkey="JobMatchRef_${sduiId(1, 0)}"></div><button id="decoy" aria-label="Foto dell’azienda - Avanti">Avanti</button>
+      <div data-testid="expandable-text-box"><p>Descrizione</p></div></div>
+  </main></body></html>`;
+}
+
+const sduiParseTests = async () => {
+  const doc = new JSDOM(sduiHtml({ total: 249, cards: sduiCards(1, 25) }), { url: SDUI_URL }).window.document;
+  const li = Sites.byId('linkedin');
+
+  await test('SDUI: riconosciuta come risultati; 25 annunci unici dai 50 nodi annidati, nessun avviso', () => {
+    assert.equal(Content.detectPageType(doc, SDUI_URL), 'results');
+    assert.equal(Content.activeSite().id, 'linkedin');
+    assert.equal(doc.querySelectorAll('[componentkey^="job-card-component-ref-"]').length, 50);
+    const w = [];
+    const jobs = Content.parseResultCards(doc, SDUI_URL, w);
+    assert.equal(jobs.length, 25);
+    assert.equal(new Set(jobs.map((j) => j.id)).size, 25);
+    assert.deepEqual(w, []);
+  });
+
+  await test('SDUI: titolo una sola volta e senza "verificata", azienda, luogo/modalità, data, badge, URL dall\'ID', () => {
+    const jobs = Content.parseResultCards(doc, SDUI_URL, []);
+    const [a, b, c, d] = jobs;
+    assert.equal(a.id, sduiId(1, 0));
+    assert.equal(a.title, `Cloud Engineer ${a.id}`);
+    assert.equal(a.verified, true);
+    assert.equal(a.company, 'ThunderSoft');
+    assert.equal(a.location, 'Bucarest, Romania');
+    assert.equal(a.remote, 'In sede');
+    assert.equal(a.postedAt, '2 settimane fa');
+    assert.deepEqual(a.badges, ['Candidatura semplice']);
+    assert.equal(a.url, `https://www.linkedin.com/jobs/view/${a.id}/`);
+
+    assert.equal(b.company, 'ENGIE Romania');
+    assert.equal(b.location, 'Bucarest');
+    assert.equal(b.remote, '');
+    assert.equal(b.postedAt, '', '"Visualizzata" sostituisce la data');
+    assert.deepEqual(b.badges, ['Visualizzata']);
+    assert.equal(b.verified, undefined);
+
+    assert.equal(c.remote, 'Ibrido');
+    assert.equal(c.postedAt, '3 giorni fa');
+    assert.deepEqual(c.badges, ['Tra i primi candidati']);
+    assert.equal(d.location, 'Romania');
+    assert.equal(d.remote, 'Da remoto');
+    assert.deepEqual(d.badges, ['Promossa']);
+    for (const j of jobs) {
+      assert.doesNotMatch(j.title, /verificata|\n/);
+      assert.doesNotMatch(j.location, /\(/);
+    }
+  });
+
+  await test('SDUI: totale risultati dal testo di <main> ("249 risultati", "1.234 risultati", "1,000+ results")', () => {
+    assert.equal(li.totalResults(doc), 249);
+    const mk = (t) => new JSDOM(`<main><div><span>${t}</span></div><p>12 giorni fa</p></main>`).window.document;
+    assert.equal(li.totalResults(mk('1.234 risultati')), 1234);
+    assert.equal(li.totalResults(mk('1,000+ results')), 1000);
+    assert.equal(li.totalResults(mk('Nessun conteggio')), null);
+  });
+
+  await test('SDUI: titolo dal solo testo per screen reader o dall\'aria-label di "Ignora"; card vuote ignorate con avviso', () => {
+    const only = `<div role="button" componentkey="job-card-component-ref-111"><div componentkey="job-card-component-ref-111">` +
+      `<p><span>Azure Specialist (offerta di lavoro verificata)</span></p><p>ENGIE Romania</p><p>Bucarest</p></div></div>`;
+    const aria = `<div role="button" componentkey="job-card-component-ref-222"><div componentkey="job-card-component-ref-222">` +
+      `<p><span> </span></p><p>Acme</p><p>Roma</p><button aria-label="Ignora offerta di lavoro DevOps Engineer"></button></div></div>`;
+    const d2 = new JSDOM(sduiHtml({ total: 3, cards: only + aria + sduiCard('333', 0, { empty: true }) }), { url: SDUI_URL }).window.document;
+    const w = [];
+    const jobs = Content.parseResultCards(d2, SDUI_URL, w);
+    assert.equal(jobs.length, 2);
+    assert.equal(jobs[0].title, 'Azure Specialist');
+    assert.equal(jobs[0].verified, true);
+    assert.equal(jobs[1].title, 'DevOps Engineer');
+    assert.deepEqual(w, ['1 card non ancora caricate (segnaposto) ignorate.']);
+  });
+
+  await test('SDUI: findCard → card esterna (role="button"); "Avanti" della paginazione, non quello del dettaglio', () => {
+    const c = li.findCard(doc, sduiId(1, 3));
+    assert.equal(c.getAttribute('role'), 'button');
+    assert.equal(Content.nextButton(doc).getAttribute('data-testid'), 'pagination-controls-next-button-visible');
+    assert.equal(Content.readPageInfo(doc), null, 'nessun "Pagina N di M": si usa ?start=');
+  });
+};
+
+/**
+ * Pagina SDUI viva: `sizes[i]` card alla pagina i+1. "Avanti" sostituisce la lista e sparisce sull'ultima pagina.
+ * `lazy`: all'inizio la colonna ha solo 10 card, le altre arrivano scorrendo lo scroller in fondo.
+ */
+function bootSdui({ sizes = [25, 25, 10], startPage = 1, startUrl = SDUI_URL, lazy = false, enrichHtml = null } = {}) {
+  const total = sizes.reduce((a, b) => a + b, 0);
+  const n = (p) => sizes[p - 1];
+  const dom = new JSDOM(sduiHtml({ total, cards: sduiCards(startPage, lazy ? 10 : n(startPage)), next: startPage < sizes.length }),
+    { url: startUrl, runScripts: 'outside-only' });
+  const d = dom.window.document;
+  const col = d.querySelector('[data-testid="lazy-column"]');
+  const sc = d.querySelector('[componentkey="SearchResultsMainContent"]');
+  let page = startPage, scrolls = 0;
+  if (lazy) {
+    Object.defineProperty(sc, 'scrollHeight', { get: () => 5000 });
+    Object.defineProperty(sc, 'scrollTop', {
+      get: () => 0,
+      set(v) { if (v > 0) { scrolls++; if (col.children.length / 2 < n(page)) col.insertAdjacentHTML('beforeend', sduiCards(page, n(page), col.children.length / 2)); } }
+    });
+  }
+  const bindNext = () => {
+    const btn = d.querySelector('[data-testid="pagination-controls-next-button-visible"]');
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      page++;
+      col.innerHTML = sduiCards(page, n(page));
+      if (page >= sizes.length) btn.remove();
+    });
+  };
+  bindNext();
+  const decoy = { clicked: false };
+  d.getElementById('decoy').addEventListener('click', () => { decoy.clicked = true; });
+  const t = wire(dom, { enrichHtml });
+  return { ...t, decoy, scrolls: () => scrolls };
+}
+
+const sduiDrivingTests = async () => {
+  await test('SDUI guidata: 3 pagine (25+25+10) → 60 annunci, totale dal testo, "Avanti" via data-testid, nessun fetch', async () => {
+    const b = bootSdui();
+    assert.equal(b.send({ type: 'PING' }).pageType, 'results');
+    assert.equal(b.send({ type: 'SCRAPE', options: OPTS }).ok, true);
+    const st = await b.finished();
+    assert.equal(st.status, 'done', st.text);
+    const r = b.store['results:linkedin'];
+    assert.equal(r.jobs.length, 60);
+    assert.equal(new Set(r.jobs.map((j) => j.id)).size, 60);
+    assert.equal(r.meta.totalResults, 60);
+    assert.deepEqual(r.meta.pagesScraped, [1, 3]);
+    assert.deepEqual(r.meta.pagesFailed, []);
+    assert.deepEqual(r.meta.warnings, []);
+    assert.ok(r.jobs.every((j) => j.title && j.company && j.location && /\/jobs\/view\/\d+\/$/.test(j.url)));
+    assert.equal(b.fetched.length, 0);
+    assert.equal(b.decoy.clicked, false);
+    assert.ok(b.doc.querySelectorAll('div[role="button"] > .ss-match-badge').length >= 1, 'badge sulla card esterna');
+    b.send({ type: 'CLEAR_HIGHLIGHT' });
+    assert.equal(b.doc.querySelectorAll('.ss-match-badge').length, 0);
+  });
+
+  await test('SDUI guidata: start=25 → si parte dalla pagina 2', async () => {
+    const b = bootSdui({ startPage: 2, startUrl: SDUI_URL + '&start=25' });
+    b.send({ type: 'SCRAPE', options: OPTS });
+    await b.finished();
+    const r = b.store['results:linkedin'];
+    assert.deepEqual(r.meta.pagesScraped, [2, 3]);
+    assert.equal(r.jobs.length, 35);
+  });
+
+  await test('SDUI guidata: colonna "lazy" che aggiunge card scorrendo in fondo → lette tutte e 25', async () => {
+    const b = bootSdui({ sizes: [25], lazy: true });
+    b.send({ type: 'SCRAPE', options: OPTS });
+    const st = await b.finished();
+    assert.equal(st.status, 'done', st.text);
+    assert.equal(b.store['results:linkedin'].jobs.length, 25);
+    assert.ok(b.scrolls() >= 1);
+  });
+
+  await test('SDUI + arricchimento: la data delle card "Visualizzata" arriva dal dettaglio', async () => {
+    const detail = '<html><head><title>Cloud Engineer | ThunderSoft | LinkedIn</title></head><body><main>' +
+      '<p>Cloud Engineer</p><span>Bucarest, Romania</span><span>·</span><span>Ripubblicata 2 settimane fa</span><span>·</span><span>Più di 100 candidati</span>' +
+      '</main></body></html>';
+    const b = bootSdui({ sizes: [4], enrichHtml: detail });
+    b.send({ type: 'SCRAPE', options: { ...OPTS, enrich: true } });
+    const st = await b.finished();
+    assert.equal(st.status, 'done', st.text);
+    const r = b.store['results:linkedin'];
+    assert.equal(b.fetched.length, 4);
+    assert.equal(r.jobs.find((j) => j.id === sduiId(1, 1)).postedAt, 'Ripubblicata 2 settimane fa');
+    assert.equal(r.jobs.find((j) => j.id === sduiId(1, 0)).postedAt, '2 settimane fa', 'la data della card resta');
+  });
+
+  if (fixturePath(FX.linkedin.searchResults)) {
+    await test('SDUI reale (linkedin-search-results.html): card, ID unici, titoli puliti, totale', () => {
+      const d = new JSDOM(readFixture(FX.linkedin.searchResults), { url: SDUI_URL }).window.document;
+      assert.equal(Content.detectPageType(d, SDUI_URL), 'results');
+      const jobs = Content.parseResultCards(d, SDUI_URL, []);
+      assert.ok(jobs.length >= 1);
+      assert.equal(new Set(jobs.map((j) => j.id)).size, jobs.length);
+      for (const j of jobs) {
+        assert.match(j.id, /^\d+$/);
+        assert.ok(j.title && j.company && j.location, JSON.stringify(j));
+        assert.doesNotMatch(j.title, /verificata|verified/i);
+      }
+      assert.ok(Sites.byId('linkedin').totalResults(d) > 0);
+    });
+  } else skip(FX.linkedin.searchResults);
 };
 
 const companyTests = async () => {
@@ -407,7 +638,7 @@ const companyTests = async () => {
   await test('registro: LinkedIn non cambia StepStone/TotalJobs (nessun gancio)', () => {
     for (const id of ['stepstone', 'totaljobs']) {
       const s = Sites.byId(id);
-      for (const k of ['getRoot', 'parseDetail', 'detectPageType', 'jobIdFromCard', 'findCard', 'cleanTitle', 'canonicalUrl', 'splitLocation', 'countryFromLocation', 'isPlaceholder', 'maxConcurrency', 'pause', 'maxPages', 'note']) {
+      for (const k of ['getRoot', 'parseDetail', 'detectPageType', 'jobIdFromCard', 'parseCard', 'totalResults', 'findCard', 'cleanTitle', 'canonicalUrl', 'splitLocation', 'countryFromLocation', 'isPlaceholder', 'maxConcurrency', 'pause', 'maxPages', 'note']) {
         assert.equal(s[k], undefined, id + '.' + k);
       }
     }
@@ -419,6 +650,8 @@ const companyTests = async () => {
   await searchPageTests();
   await frameTests();
   await drivingTests();
+  await sduiParseTests();
+  await sduiDrivingTests();
   await companyTests();
   console.log(`\n${n} test LinkedIn passati`);
 })().catch((e) => { console.error(e); process.exit(1); });
