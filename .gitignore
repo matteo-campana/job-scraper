@@ -14,3 +14,6 @@ linkedin-result-frame.html
 linkedin-search-results.html
 *.saved.html
 example/**/*
+
+# Pacchetti di release (zip/crx) generati in locale
+dist/
