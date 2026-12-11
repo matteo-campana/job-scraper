@@ -715,10 +715,48 @@
     if (sc) sc.scrollTop = 0;
   }
 
+  /** Pagine (o clic su "mostra altri") massime: quelle del sito o, con «Senza limite di pagine», il tetto tecnico. */
+  const pageCap = (opts) => (opts.unlimited ? (Sites.UNLIMITED_PAGES || MAX_PAGES) : (SITE.maxPages || MAX_PAGES));
+  const capHint = (opts) => (opts.unlimited ? '' : ' Attiva «Senza limite di pagine» per andare oltre.');
+  const fmtN = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1000 → "1.000" (toLocaleString non separa le migliaia a 4 cifre)
+
+  /** Numero più alto tra i pulsanti/link numerati della paginazione ("1 2 3 … 40"), o null. */
+  function maxPageButton(root) {
+    const nav = queryFirst(root, SEL.results.pagination || []);
+    if (!nav) return null;
+    let max = 0;
+    for (const el of nav.querySelectorAll('button, a')) {
+      const t = clean(visibleText(el));
+      const n = /^\d{1,4}$/.test(t) ? t : ((el.getAttribute('aria-label') || '').match(/^(?:Pagina|Page)\s+(\d{1,4})$/i) || [])[1];
+      if (n) max = Math.max(max, parseInt(n, 10));
+    }
+    return max || null;
+  }
+
+  /** Risultati che il sito mostra davvero: LinkedIn ne pagina al massimo ~1000 (resultsCap) anche se ne dichiara di più. */
+  const shownResults = (n) => (n && SITE.resultsCap ? Math.min(n, SITE.resultsCap) : n || null);
+
+  /**
+   * Ultima pagina della ricerca, ricalcolata a ogni pagina della lettura guidata → { last, exact } | null.
+   *   1. "Pagina N di M" dichiarato dal sito → esatta
+   *   2. risultati mostrati / annunci per pagina (il massimo letto davvero, non un valore fisso)
+   *   3. numero più alto tra i pulsanti della paginazione (è solo un limite inferiore)
+   * Una stima non esatta che non supera la pagina corrente mentre "Avanti" c'è ancora è sbagliata → null (ignota).
+   */
+  function estimateLastPage(root, { page, totalResults, perPage }) {
+    const info = readPageInfo(root);
+    if (info) return { last: Math.max(info.total, page), exact: true };
+    const shown = shownResults(totalResults);
+    let last = shown && perPage ? Math.ceil(shown / perPage) : 0;
+    last = Math.max(last, maxPageButton(root) || 0);
+    if (!last || (last <= page && nextButton(root))) return null;
+    return { last: Math.max(last, page), exact: false };
+  }
+
   async function scrapeByDriving(opts, warnings, href, profile) {
     const byPage = new Map();
     const failedPages = [];
-    const maxPages = SITE.maxPages || MAX_PAGES;
+    const maxPages = pageCap(opts);
     const timing = { scroll: 400, wait: 10000, ...(opts._timing || {}) }; // _timing/_pause: solo per i test
     const pause = opts._pause || SITE.pause || [1500, 3500];
     const rootNow = () => rootOf(document);
@@ -732,35 +770,69 @@
     try { start = parseInt(new URL(href).searchParams.get('start'), 10) || 0; } catch (e) { /* noop */ }
     let page = info0 ? info0.current : Math.floor(start / (SITE.pageSize || 25)) + 1; // si parte dalla pagina aperta e si va solo avanti
     const firstPage = page;
-    const declaredLast = info0 ? info0.total : (totalResults ? Math.ceil(totalResults / (SITE.pageSize || 25)) : null);
-    const guessPages = declaredLast ? Math.min(declaredLast, firstPage + maxPages - 1) : null;
+    const lastAllowed = firstPage + maxPages - 1;
+    // ultima pagina stimata dal conteggio, solo per i siti con un numero fisso di annunci a pagina (Workday): serve a fermarsi
+    const countedLast = !info0 && SITE.pageSize && totalResults ? Math.ceil(totalResults / SITE.pageSize) : null;
+    const seen = new Set();
+    let perPage = SITE.pageSize || 25; // aggiornato con le card lette davvero
+    let est = estimateLastPage(root, { page, totalResults, perPage });
 
-    const progress = () => setState({ status: 'running', text: `Pagina ${page}${guessPages ? '/' + guessPages : ''}…`, done: page, total: guessPages || page + 1 });
+    /** "Pagina 5 di ~40 · 118 annunci su ~1.000…"; barra a percentuale solo se l'ultima pagina è nota o stimata. */
+    const progress = () => {
+      let text = `Pagina ${page}`, total = null;
+      if (est) {
+        const approx = est.exact ? '' : '~';
+        if (est.last > lastAllowed) {
+          total = lastAllowed;
+          text += ` di ${lastAllowed} (limite; la ricerca ne ha ${approx}${est.last})`;
+        } else {
+          total = est.last;
+          text += ` di ${approx}${est.last}`;
+        }
+      }
+      const shown = shownResults(totalResults);
+      text += ` · ${fmtN(seen.size)} annunci`;
+      if (shown) text += ` su ~${fmtN(shown)}${shown < totalResults ? ` (tetto di ${SITE.label})` : ''}`;
+      return setState({ status: 'running', text: text + '…', done: total ? page : 0, total });
+    };
     await progress();
 
+    let stop = 'end'; // 'end' | 'cap' | 'timeout' | 'cancel'
     for (;;) {
       await loadAllCards(root, timing);
       const found = parseResultCards(root, href, warnings);
-      if (found.length) byPage.set(page, found);
-      else { failedPages.push(page); warnings.push(`Pagina ${page}: nessun annuncio (lista non caricata o HTML cambiato).`); }
+      if (found.length) {
+        byPage.set(page, found);
+        found.forEach((j) => seen.add(j.id || j.url));
+        perPage = page === firstPage && !SITE.pageSize ? found.length : Math.max(perPage, found.length);
+      } else { failedPages.push(page); warnings.push(`Pagina ${page}: nessun annuncio (lista non caricata o HTML cambiato).`); }
 
-      if (state.cancel) break;
-      if (page - firstPage + 1 >= maxPages) { warnings.push(`Lette ${maxPages} pagine: mi fermo (limite di sicurezza per ${SITE.label}).`); break; }
+      if (state.cancel) { stop = 'cancel'; break; }
+      if (page >= lastAllowed) {
+        if (nextButton(root)) { stop = 'cap'; warnings.push(`Lette ${maxPages} pagine: mi fermo (limite di sicurezza per ${SITE.label}).${capHint(opts)}`); }
+        break;
+      }
       const info = readPageInfo(root);
       if (info && info.current >= info.total) break; // ultima pagina dichiarata dal sito
-      if (!info && SITE.pageSize && declaredLast && page >= declaredLast) break; // ultima pagina stimata dal conteggio
+      if (!info && countedLast && page >= countedLast) break; // ultima pagina stimata dal conteggio
       const btn = nextButton(root);
       if (!btn) break; // ultima pagina
       const before = firstCardId(root);
       btn.click();
       const changed = await waitFor(() => { root = rootNow(); const id = firstCardId(root); return id && id !== before; }, timing.wait);
       if (!changed) {
-        if (!state.cancel) { failedPages.push(page + 1); warnings.push(`Pagina ${page + 1}: la lista non è cambiata dopo "Avanti" (timeout).`); }
+        if (state.cancel) stop = 'cancel';
+        else { stop = 'timeout'; failedPages.push(page + 1); warnings.push(`Pagina ${page + 1}: la lista non è cambiata dopo "Avanti" (timeout).`); }
         break;
       }
       page++;
+      est = estimateLastPage(root, { page, totalResults, perPage });
       await progress();
       await jitter(pause[0], pause[1]);
+    }
+    if (stop === 'end' && SITE.resultsCap && totalResults > SITE.resultsCap) {
+      warnings.push(`La ricerca dichiara ${fmtN(totalResults)} risultati, ma ${SITE.label} ne mostra al massimo ~${fmtN(SITE.resultsCap)}: ` +
+        'per leggerli tutti restringi i filtri (data di pubblicazione, località, livello di esperienza) ed estrai una parte alla volta.');
     }
     return finishScrape({ byPage, failedPages, totalResults, opts, warnings, href, profile });
   }
@@ -773,7 +845,7 @@
   async function scrapeByLoadMore(opts, warnings, href, profile) {
     const byPage = new Map();
     const failedPages = [];
-    const maxClicks = SITE.maxPages || MAX_PAGES;
+    const maxClicks = pageCap(opts);
     const timing = { wait: 10000, ...(opts._timing || {}) }; // _timing/_pause: solo per i test
     const pause = opts._pause || SITE.pause || [1500, 3500];
     const root = rootOf(document);
@@ -790,7 +862,7 @@
     while (!state.cancel) {
       const btn = moreButton();
       if (!btn) break; // lista completa
-      if (clicks >= maxClicks) { warnings.push(`Premuto "mostra altri" ${maxClicks} volte: mi fermo (limite di sicurezza per ${SITE.label}).`); break; }
+      if (clicks >= maxClicks) { warnings.push(`Premuto "mostra altri" ${maxClicks} volte: mi fermo (limite di sicurezza per ${SITE.label}).${capHint(opts)}`); break; }
       const before = count();
       if (btn.scrollIntoView) btn.scrollIntoView({ block: 'center' });
       btn.click();
@@ -894,7 +966,7 @@
 
   const api = {
     clean, visibleText, queryFirst, detectPageType, parseResultCards, getPagination, sanePageTotal, buildPageUrl,
-    pageSequence, runPool, nextButton, readPageInfo, useSite, activeSite: () => SITE, parseDetail, parseCompany, extractCompanyPassport, companyIdFromUrl, findJobPosting, extractCardSalary, isSupportedHost
+    pageSequence, runPool, nextButton, readPageInfo, maxPageButton, estimateLastPage, useSite, activeSite: () => SITE, parseDetail, parseCompany, extractCompanyPassport, companyIdFromUrl, findJobPosting, extractCardSalary, isSupportedHost
   };
   root.SSContent = api;
   if (typeof module !== 'undefined') module.exports = api;

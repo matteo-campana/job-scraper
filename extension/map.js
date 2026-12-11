@@ -8,9 +8,15 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const DEFAULT_VIEW = [48, 10], DEFAULT_ZOOM = 4;
-  // colori dei token di map.css (--src-*), usati per i marker del canvas
-  const SOURCE_COLOR = { stepstone: '#1a73e8', totaljobs: '#1e8e3e', linkedin: '#7627bb' };
+  /** Sotto questo zoom le aziende di una città diventano una bolla con i totali; da qui in su, un punto per azienda. */
+  const CITY_ZOOM = 11;
   const INK = '#202124', WHITE = '#fff';
+  /** Colore di una fonte dai token di map.css (--src-<id>), usato per i marker del canvas. */
+  const srcColors = {};
+  const sourceColor = (id) => {
+    if (!(id in srcColors)) srcColors[id] = getComputedStyle(document.documentElement).getPropertyValue('--src-' + id).trim() || INK;
+    return srcColors[id];
+  };
   const GEO_CACHE_KEY = 'geocache', MAP_OPTIONS_KEY = 'mapOptions';
   const GEOCODE_GAP_MS = 1100; // policy di Nominatim: al massimo 1 richiesta al secondo
 
@@ -27,6 +33,8 @@
     return a;
   };
   const plural = (n, one, many) => (n === 1 ? one : many);
+  const nJobs = (n) => `${n} ${plural(n, 'annuncio', 'annunci')}`;
+  const nCompanies = (n) => `${n} ${plural(n, 'azienda', 'aziende')}`;
 
   // ---------------------------------------------------------------
   // Stato
@@ -34,6 +42,8 @@
   let table = null;          // cities.json
   let companies = [];        // righe unite per azienda, con .geo
   let visible = [];          // righe filtrate e localizzate (sono sulla mappa)
+  let groupOf = new Map();   // azienda → gruppo della sua città (SSGeo.groupByCity), con i filtri attivi
+  let mode = '';             // 'cities' (bolle per città) | 'companies' (un punto per azienda)
   const f = { country: '', sector: '', source: '', search: '' };
   let exact = false;         // «Indirizzi esatti» attivo
   let geocache = {};         // query indirizzo → [lat, lon] | null (non trovato)
@@ -58,15 +68,49 @@
     const sector = [c.business, c.businessDesc].filter(Boolean).join(' · ');
     if (sector) box.append(el('div', 'sub', sector));
     const n = c.jobs;
-    if (n) box.append(el('div', 'hits', `${n} ${plural(n, 'annuncio', 'annunci')}`));
+    if (n) box.append(el('div', 'hits', nJobs(n)));
+    const g = groupOf.get(c);
+    if (g && g.companies.length > 1) box.append(el('div', 'city', `${g.label}: ${nCompanies(g.companies.length)} · ${nJobs(g.jobs)}`));
     return box;
   }
 
+  /** Tooltip di una città: totali e aziende con più annunci. */
+  function cityTooltipNode(g) {
+    const box = el('div', 'tipbox');
+    box.append(el('div', 'tn', g.label), el('div', 'hits', `${nCompanies(g.companies.length)} · ${nJobs(g.jobs)}`));
+    const top = el('ul', 'top');
+    for (const c of g.companies.slice(0, 5)) {
+      const li = el('li');
+      li.append(el('span', '', c.name), el('b', '', String(c.jobs || 0)));
+      top.append(li);
+    }
+    box.append(top);
+    if (g.companies.length > 5) box.append(el('div', 'sub', `+${g.companies.length - 5} altre`));
+    if (g.approx) box.append(el('div', 'sub approx', 'Città non riconosciuta: centro del Paese'));
+    box.append(el('div', 'sub hint', 'Clic per ingrandire sulla città'));
+    return box;
+  }
+
+  /** Bolla di una città: dimensione secondo gli annunci, numero degli annunci al centro. */
+  function cityIcon(g) {
+    const size = Math.round(Math.min(56, 26 + Math.sqrt(g.jobs) * 3));
+    const label = g.jobs > 999 ? Math.round(g.jobs / 100) / 10 + 'k' : String(g.jobs);
+    return L.divIcon({
+      className: 'city-bubble' + (g.approx ? ' approx' : ''),
+      html: `<span>${label}</span>`, // solo cifre: nessun dato delle pagine nell'HTML
+      iconSize: [size, size],
+      // città non riconosciuta = centro del Paese, che spesso coincide con una città vera (Italia ≈ Roma):
+      // la bolla sta in basso a destra del punto, così non copre quella della città
+      iconAnchor: g.approx ? [-8, -8] : [size / 2, size / 2]
+    });
+  }
   function popupNode(c) {
     const card = el('div', 'card');
     card.append(el('div', 'k', (c.sources || []).join(' · ')), el('div', 'n', c.name));
     if (c.address) card.append(el('div', 'm', c.address));
     card.append(el('div', 'm', SSGeo.place(c)));
+    const g = groupOf.get(c);
+    if (g && g.companies.length > 1) card.append(el('div', 'm city', `In città: ${nCompanies(g.companies.length)} · ${nJobs(g.jobs)}`));
     const sector = [c.business, c.businessDesc].filter(Boolean).join(' — ');
     if (sector) card.append(el('div', 'm', sector));
 
@@ -96,30 +140,66 @@
     return card;
   }
 
-  /** Ridisegna i marker in base ai filtri. Aziende nello stesso punto → spirale (SSGeo.spiral). */
+  /**
+   * Ridisegna i marker in base ai filtri e allo zoom.
+   *   zoom < CITY_ZOOM: una bolla per città con il numero di annunci (una sola azienda → il suo punto)
+   *   zoom ≥ CITY_ZOOM: un punto per azienda; aziende nello stesso punto → spirale (SSGeo.spiral)
+   * Il tooltip di ogni azienda riporta comunque i totali della sua città.
+   */
   function render() {
     layer.clearLayers();
     visible = [];
+    const shown = companies.filter((c) => c.geo && matches(c)); // senza posizione: solo nel conteggio
+    const groups = SSGeo.groupByCity(shown, table);
+    groupOf = new Map();
+    for (const g of groups) for (const c of g.companies) groupOf.set(c, g);
+    mode = map.getZoom() < CITY_ZOOM ? 'cities' : 'companies';
+
+    const pos = new Map(); // azienda → [lat, lon] sulla spirale
     const seen = new Map();
-    for (const c of companies) {
-      if (!c.geo || !matches(c)) continue; // senza posizione: solo nel conteggio
-      const key = c.geo.lat.toFixed(4) + ',' + c.geo.lon.toFixed(4);
+    for (const c of shown) {
+      const key = SSGeo.pointKey(c.geo.lat, c.geo.lon);
       const k = (seen.get(key) || 0) + 1;
       seen.set(key, k);
-      const [lat, lon] = SSGeo.spiral(c.geo.lat, c.geo.lon, k);
-      visible.push([lat, lon]);
-
-      const color = SOURCE_COLOR[(c.sourceIds || [])[0]] || INK;
-      const m = L.circleMarker([lat, lon], { renderer, radius: 6, weight: 2, color: WHITE, fillColor: color, fillOpacity: 0.95 });
-      m.bindTooltip(() => tooltipNode(c), { className: 'tip', direction: 'top', offset: [0, -8], opacity: 1 });
-      m.bindPopup(() => popupNode(c), { maxWidth: 300, autoPanPadding: [24, 24] });
-      m.on('mouseover', () => { m.setRadius(9); m.setStyle({ color: INK }); if (m.isPopupOpen()) m.closeTooltip(); });
-      m.on('mouseout', () => { m.setRadius(6); m.setStyle({ color: WHITE }); });
-      m.on('popupopen', () => { m.closeTooltip(); m.getTooltip().setOpacity(0); });
-      m.on('popupclose', () => m.getTooltip().setOpacity(1));
-      layer.addLayer(m);
+      const ll = SSGeo.spiral(c.geo.lat, c.geo.lon, k);
+      pos.set(c, ll);
+      visible.push(ll);
     }
-    updateCounts();
+
+    for (const g of groups) {
+      if (mode === 'cities' && g.companies.length > 1) layer.addLayer(cityMarker(g, pos));
+      else for (const c of g.companies) layer.addLayer(companyMarker(c, pos.get(c)));
+    }
+    updateCounts(groups.length);
+  }
+
+  function companyMarker(c, ll) {
+    const m = L.circleMarker(ll, { renderer, radius: 6, weight: 2, color: WHITE, fillColor: sourceColor((c.sourceIds || [])[0]), fillOpacity: 0.95 });
+    m.bindTooltip(() => tooltipNode(c), { className: 'tip', direction: 'top', offset: [0, -8], opacity: 1 });
+    m.bindPopup(() => popupNode(c), { maxWidth: 300, autoPanPadding: [24, 24] });
+    m.on('mouseover', () => { m.setRadius(9); m.setStyle({ color: INK }); if (m.isPopupOpen()) m.closeTooltip(); });
+    m.on('mouseout', () => { m.setRadius(6); m.setStyle({ color: WHITE }); });
+    m.on('popupopen', () => { m.closeTooltip(); m.getTooltip().setOpacity(0); });
+    m.on('popupclose', () => m.getTooltip().setOpacity(1));
+    return m;
+  }
+
+  /** Bolla della città: clic → zoom sulle sue aziende, almeno fino a CITY_ZOOM (dove compaiono i punti). */
+  function cityMarker(g, pos) {
+    // le città piccole sopra le grandi; quelle approssimate sotto tutte
+    const m = L.marker([g.lat, g.lon], { icon: cityIcon(g), keyboard: true, riseOnHover: true, zIndexOffset: g.approx ? -1e6 : -g.jobs });
+    m.on('add', () => {
+      const e = m.getElement();
+      e.setAttribute('role', 'button');
+      e.setAttribute('aria-label', `${g.label}: ${nCompanies(g.companies.length)}, ${nJobs(g.jobs)}`);
+    });
+    m.bindTooltip(() => cityTooltipNode(g), { className: 'tip', direction: 'top', offset: g.approx ? [0, 0] : [0, -12], opacity: 1 });
+    m.on('click', () => {
+      const b = L.latLngBounds(g.companies.map((c) => pos.get(c)));
+      const z = Math.max(CITY_ZOOM, Math.min(13, map.getBoundsZoom(b.pad(0.2))));
+      map.setView(b.getCenter(), z);
+    });
+    return m;
   }
 
   function fit() {
@@ -165,9 +245,10 @@
   // ---------------------------------------------------------------
   let sourceLabels = {}; // id sito → etichetta, solo per siti con risultati
 
-  function updateCounts() {
+  function updateCounts(cities) {
     const located = companies.filter((c) => c.geo).length;
-    $('count').textContent = `${visible.length} / ${located} ${plural(located, 'azienda', 'aziende')}`;
+    const jobs = companies.reduce((n, c) => n + (c.geo && matches(c) ? c.jobs || 0 : 0), 0);
+    $('count').textContent = `${visible.length} / ${located} ${plural(located, 'azienda', 'aziende')} · ${nJobs(jobs)} · ${cities} città`;
     const missing = companies.length - located;
     $('noPos').hidden = missing === 0;
     $('noPos').textContent = `${missing} senza posizione`;
@@ -256,7 +337,10 @@
       row.append(el('span', 'lg-dot src-' + s.id), sourceLabels[s.id]);
       legend.append(row);
     }
-    legend.append(el('div', 'hint', 'Passa sopra per i dettagli · clic per i link'));
+    const city = el('div', 'row');
+    city.append(el('span', 'lg-city', '12'), 'Città: n. di annunci');
+    legend.append(city);
+    legend.append(el('div', 'hint', 'Passa sopra per i totali · clic sulla città per ingrandire, sull\'azienda per i link'));
   }
 
   // ---------------------------------------------------------------
@@ -289,6 +373,11 @@
     relocate();
     render();
     if (exact) geocodeQueue();
+  });
+
+  // Bolle per città da lontano, punti per azienda da vicino: si ridisegna solo quando si passa la soglia
+  map.on('zoomend', () => {
+    if ((map.getZoom() < CITY_ZOOM ? 'cities' : 'companies') !== mode) render();
   });
 
   // Vista iniziale solo quando il contenitore ha dimensioni reali (prima il fit sbaglia zoom)

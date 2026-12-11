@@ -145,10 +145,14 @@ function wire(dom, { profile = { skills: 'cloud architect' }, enrichHtml = null 
   let listener;
   const fetched = [];
   let inFlight = 0, maxInFlight = 0;
+  const states = []; // ogni stato scritto, per verificare i testi di avanzamento
   w.chrome = {
     storage: { local: {
       get: async (k) => Object.fromEntries([].concat(k).map((x) => [x, store[x]])),
-      set: async (o) => { Object.assign(store, JSON.parse(JSON.stringify(o))); }
+      set: async (o) => {
+        Object.assign(store, JSON.parse(JSON.stringify(o)));
+        for (const [k, v] of Object.entries(o)) if (k.startsWith('scrapeState:')) states.push(JSON.parse(JSON.stringify(v)));
+      }
     } },
     runtime: { onMessage: { addListener: (fn) => { listener = fn; } } }
   };
@@ -169,7 +173,7 @@ function wire(dom, { profile = { skills: 'cloud architect' }, enrichHtml = null 
     }
     return store['scrapeState:linkedin'];
   };
-  return { w, doc: w.document, store, send, finished, fetched, maxInFlight: () => maxInFlight };
+  return { w, doc: w.document, store, send, finished, fetched, states, maxInFlight: () => maxInFlight };
 }
 
 const card = (id, title, company, loc) =>
@@ -320,6 +324,41 @@ const drivingTests = async () => {
     assert.equal(r.meta.pagesScraped[1], 40);
     assert.equal(r.jobs.length, 40 * 3);
     assert.match(r.meta.warnings.join(' '), /Lette 40 pagine/);
+    assert.match(r.meta.warnings.join(' '), /Senza limite di pagine/, 'l\'avviso suggerisce l\'opzione');
+    const last = b.states.filter((x) => x.status === 'running').pop();
+    assert.match(last.text, /^Pagina 40 di 40 \(limite; la ricerca ne ha 60\)/);
+  });
+
+  await test('guidata «Senza limite di pagine»: oltre le 40 pagine fino all\'ultima, nessun avviso di limite', async () => {
+    const b = boot({ pages: 60 });
+    b.send({ type: 'SCRAPE', options: { ...OPTS, unlimited: true } });
+    const st = await b.finished();
+    assert.equal(st.status, 'done', st.text);
+    const r = b.store['results:linkedin'];
+    assert.deepEqual(r.meta.pagesScraped, [1, 60]);
+    assert.equal(r.jobs.length, 60 * 3);
+    assert.doesNotMatch(r.meta.warnings.join(' '), /limite/);
+  });
+
+  await test('guidata «Senza limite di pagine»: resta il tetto tecnico (UNLIMITED_PAGES)', async () => {
+    const b = boot({ pages: 30 });
+    b.w.SSSites.UNLIMITED_PAGES = 12;
+    b.send({ type: 'SCRAPE', options: { ...OPTS, unlimited: true } });
+    await b.finished();
+    const r = b.store['results:linkedin'];
+    assert.equal(r.meta.pagesScraped[1], 12);
+    assert.match(r.meta.warnings.join(' '), /Lette 12 pagine/);
+    assert.doesNotMatch(r.meta.warnings.join(' '), /Attiva «Senza limite/);
+  });
+
+  await test('guidata: avanzamento "Pagina N di M · K annunci su ~T" col totale dichiarato dal sito', async () => {
+    const b = boot({ pages: 3 });
+    b.send({ type: 'SCRAPE', options: OPTS });
+    await b.finished();
+    const texts = b.states.filter((x) => x.status === 'running').map((x) => x.text);
+    assert.deepEqual(texts, ['Pagina 1 di 3 · 0 annunci su ~9…', 'Pagina 2 di 3 · 3 annunci su ~9…', 'Pagina 3 di 3 · 6 annunci su ~9…']);
+    const run = b.states.filter((x) => x.status === 'running');
+    assert.deepEqual(run.map((x) => [x.done, x.total]), [[1, 3], [2, 3], [3, 3]]);
   });
 
   await test('senza lista nella pagina o su un dettaglio: SCRAPE rifiutato (NOT_RESULTS_PAGE)', async () => {
@@ -426,12 +465,12 @@ function sduiCard(id, k, { empty = false } = {}) {
 const sduiCards = (p, n, from = 0) => Array.from({ length: n - from }, (_, i) => sduiCard(sduiId(p, from + i), from + i)).join('');
 
 /** Pagina SDUI: conteggio, lista scrollabile, paginazione; "Avanti" decoy nel pannello di dettaglio. */
-function sduiHtml({ total, cards, next = true }) {
+function sduiHtml({ total, cards, next = true, buttons = 2 }) {
+  const ind = Array.from({ length: buttons }, (_, i) => `<li><button data-testid="pagination-indicator-${i}">${i + 1}</button></li>`).join('');
   return `<html><head><title>Ricerca | LinkedIn</title></head><body><main>
-    <div class="x1"><div class="x2"><p>${total} risultati</p></div></div>
+    <div class="x1"><div class="x2"><p>${total == null ? 'Ricerca' : total + ' risultati'}</p></div></div>
     <div componentkey="SearchResultsMainContent"><div data-testid="lazy-column">${cards}</div>
-      <div><ul data-testid="pagination-controls-list"><li><button data-testid="pagination-indicator-0">1</button></li>
-        <li><button data-testid="pagination-indicator-1">2</button></li></ul>
+      <div><ul data-testid="pagination-controls-list">${ind}</ul>
         <button data-testid="pagination-controls-prev-button-hidden">Indietro</button>
         ${next ? '<button data-testid="pagination-controls-next-button-visible">Avanti</button>' : ''}</div></div>
     <div><div componentkey="JobMatchRef_${sduiId(1, 0)}"></div><button id="decoy" aria-label="Foto dell’azienda - Avanti">Avanti</button>
@@ -521,10 +560,10 @@ const sduiParseTests = async () => {
  * Pagina SDUI viva: `sizes[i]` card alla pagina i+1. "Avanti" sostituisce la lista e sparisce sull'ultima pagina.
  * `lazy`: all'inizio la colonna ha solo 10 card, le altre arrivano scorrendo lo scroller in fondo.
  */
-function bootSdui({ sizes = [25, 25, 10], startPage = 1, startUrl = SDUI_URL, lazy = false, enrichHtml = null } = {}) {
-  const total = sizes.reduce((a, b) => a + b, 0);
+function bootSdui({ sizes = [25, 25, 10], startPage = 1, startUrl = SDUI_URL, lazy = false, enrichHtml = null, total, buttons } = {}) {
+  if (total === undefined) total = sizes.reduce((a, b) => a + b, 0); // null = nessun "N risultati"
   const n = (p) => sizes[p - 1];
-  const dom = new JSDOM(sduiHtml({ total, cards: sduiCards(startPage, lazy ? 10 : n(startPage)), next: startPage < sizes.length }),
+  const dom = new JSDOM(sduiHtml({ total, buttons, cards: sduiCards(startPage, lazy ? 10 : n(startPage)), next: startPage < sizes.length }),
     { url: startUrl, runScripts: 'outside-only' });
   const d = dom.window.document;
   const col = d.querySelector('[data-testid="lazy-column"]');
@@ -573,6 +612,53 @@ const sduiDrivingTests = async () => {
     assert.ok(b.doc.querySelectorAll('div[role="button"] > .ss-match-badge').length >= 1, 'badge sulla card esterna');
     b.send({ type: 'CLEAR_HIGHLIGHT' });
     assert.equal(b.doc.querySelectorAll('.ss-match-badge').length, 0);
+  });
+
+  await test('SDUI guidata: pagine stimate dal conteggio e dalle card lette, aggiornate a ogni pagina', async () => {
+    const b = bootSdui();
+    b.send({ type: 'SCRAPE', options: OPTS });
+    await b.finished();
+    const texts = b.states.filter((x) => x.status === 'running').map((x) => x.text);
+    assert.deepEqual(texts, ['Pagina 1 di ~3 · 0 annunci su ~60…', 'Pagina 2 di ~3 · 25 annunci su ~60…', 'Pagina 3 di ~3 · 50 annunci su ~60…']);
+  });
+
+  await test('SDUI guidata: pagine con meno card del previsto → la stima cresce invece di restare bassa', async () => {
+    // 7 card a pagina: con 25 fissi la stima sarebbe ceil(28/25) = 2, ma le pagine sono 4
+    const b = bootSdui({ sizes: [7, 7, 7, 7] });
+    b.send({ type: 'SCRAPE', options: OPTS });
+    await b.finished();
+    const texts = b.states.filter((x) => x.status === 'running').map((x) => x.text);
+    assert.deepEqual(texts.slice(1), ['Pagina 2 di ~4 · 7 annunci su ~28…', 'Pagina 3 di ~4 · 14 annunci su ~28…', 'Pagina 4 di ~4 · 21 annunci su ~28…']);
+    assert.equal(b.store['results:linkedin'].jobs.length, 28);
+  });
+
+  await test('SDUI guidata: senza conteggio si usano i pulsanti numerati; stima superata → totale ignoto, mai "N di N" con altre pagine', async () => {
+    const b = bootSdui({ sizes: [25, 25, 25, 10], total: null, buttons: 2 });
+    b.send({ type: 'SCRAPE', options: OPTS });
+    await b.finished();
+    const run = b.states.filter((x) => x.status === 'running');
+    // sull'ultima pagina "Avanti" non c'è più: la pagina corrente è l'ultima
+    assert.deepEqual(run.map((x) => x.text), ['Pagina 1 di ~2 · 0 annunci…', 'Pagina 2 · 25 annunci…', 'Pagina 3 · 50 annunci…', 'Pagina 4 di ~4 · 75 annunci…']);
+    assert.deepEqual(run.slice(1).map((x) => x.total), [null, null, 4], 'barra senza percentuale finché il totale è ignoto');
+    assert.equal(b.store['results:linkedin'].jobs.length, 85);
+  });
+
+  await test('SDUI guidata: più di ~1000 risultati → stima entro il tetto di LinkedIn e avviso finale con i filtri', async () => {
+    const b = bootSdui({ total: '12.345' });
+    b.send({ type: 'SCRAPE', options: OPTS });
+    await b.finished();
+    const first = b.states.find((x) => x.status === 'running');
+    assert.equal(first.text, 'Pagina 1 di ~40 · 0 annunci su ~1.000 (tetto di LinkedIn)…');
+    const w = b.store['results:linkedin'].meta.warnings.join(' ');
+    assert.match(w, /dichiara 12\.345 risultati, ma LinkedIn ne mostra al massimo ~1\.000/);
+    assert.match(w, /restringi i filtri/);
+  });
+
+  await test('Content.maxPageButton: legge i numeri dei pulsanti, ignora "…" e i pulsanti senza numero', () => {
+    const d = new JSDOM(`<div data-testid="pagination-controls-list"><button>1</button><button>2</button><button>…</button>
+      <button aria-label="Pagina 40"><span>40</span></button><button>Avanti</button></div>`, { url: SDUI_URL }).window.document;
+    Content.useSite(Sites.byId('linkedin'));
+    assert.equal(Content.maxPageButton(d), 40);
   });
 
   await test('SDUI guidata: start=25 → si parte dalla pagina 2', async () => {

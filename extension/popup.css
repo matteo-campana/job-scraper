@@ -172,6 +172,12 @@ progress::-webkit-progress-value { background: linear-gradient(90deg, #1a73e8, #
 .warnbox .ic { fill: #e37400; }
 .warnings { margin: 0; padding: 0 12px 10px 32px; font-size: 12px; max-height: 120px; overflow: auto; }
 
+/* Avviso dell'opzione «Senza limite di pagine» */
+.alert.warn { display: flex; gap: 8px; margin: 4px 0 8px; padding: 8px 12px; border-radius: 8px; background: var(--yellow-container); color: var(--on-yellow-container); font-size: 12px; }
+.alert.warn .ic { flex: none; fill: #e37400; margin-top: 1px; }
+.alert.warn ul { margin: 4px 0 0; padding-left: 16px; }
+.alert.warn li + li { margin-top: 2px; }
+
 /* ---------- Selettore vista (segmented) ---------- */
 .segmented { display: inline-flex; margin: 4px 0 8px; border: 1px solid var(--outline-strong); border-radius: 18px; overflow: hidden; }
 .view {

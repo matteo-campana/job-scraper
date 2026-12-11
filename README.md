@@ -8,8 +8,8 @@ Siti supportati:
 | --- | --- | --- | --- |
 | **StepStone** | `www.stepstone.de`, `.at`, `.be`, `.nl`, `.fr` | EUR | Profilo azienda `/cmp/…`, stipendi spesso stimati. |
 | **TotalJobs** | `www.totaljobs.com` | GBP | Stesso design system (`data-at`), stipendio in `job-item-salary-info`, spesso come tariffa giornaliera; ID azienda in `?cmpId=`. |
-| **LinkedIn** | `www.linkedin.com` | dal testo | Lettura **guidata** (scorre la lista e clicca «Avanti»), ritmo ridotto, max 40 pagine. Vedi la sezione LinkedIn qui sotto. |
-| **Indeed** | `it`, `de`, `fr`, `es`, `nl`, `at`, `ch`, `be`, `uk``.indeed.com` | dal testo (EUR/GBP) | Lettura **guidata**: preme «Mostra più annunci» finché il pulsante sparisce (max 40 clic), poi legge tutte le card; ritmo ridotto. Nessun settore né dipendenti dell'azienda. Vedi sotto. |
+| **LinkedIn** | `www.linkedin.com` | dal testo | Lettura **guidata** (scorre la lista e clicca «Avanti»), ritmo ridotto, max 40 pagine (o fino all'ultima con *Senza limite di pagine*). Vedi la sezione LinkedIn qui sotto. |
+| **Indeed** | `it`, `de`, `fr`, `es`, `nl`, `at`, `ch`, `be`, `uk``.indeed.com` | dal testo (EUR/GBP) | Lettura **guidata**: preme «Mostra più annunci» finché il pulsante sparisce (max 40 clic, o fino alla fine con *Senza limite di pagine*), poi legge tutte le card; ritmo ridotto. Nessun settore né dipendenti dell'azienda. Vedi sotto. |
 | **Leonardo (Workday)** | `leonardocompany.wd3.myworkdayjobs.com` | EUR | Lettura **guidata**: clicca «next» pagina per pagina (20 annunci a pagina, max 60 pagine). Azienda sempre Leonardo (sede e settore fissi); il dettaglio non si scarica con fetch, quindi «arricchisci» non ha effetto. Vedi sotto. |
 
 <p align="center">
@@ -18,7 +18,7 @@ Siti supportati:
   <img src="docs/screenshots/popup-profilo.png" alt="Popup, scheda Profilo: competenze, esperienza, stipendio, località e remoto" width="260">
 </p>
 
-![Mappa aziende: un punto per azienda sulla città della sede, colorato per fonte](docs/screenshots/mappa.png)
+![Mappa aziende: da lontano una bolla per città con il numero di annunci, altrimenti un punto per azienda colorato per fonte](docs/screenshots/mappa.png)
 
 <sub>Screenshot generati con dati dimostrativi (aziende inventate) e uno sfondo semplificato al posto delle tessere Esri: vedi [Aggiornare gli screenshot](#aggiornare-gli-screenshot).</sub>
 
@@ -65,6 +65,8 @@ docs/
 - **Dove**: apri *Lavoro* e fai una ricerca (`/jobs/search/` o `/jobs/search-results/`), attendi che compaia la lista e premi *Estrai annunci*. Su una pagina di singolo annuncio o sulla home l'estrazione è rifiutata.
 - **Lettura guidata**: LinkedIn non usa `?page=N` e carica le card solo quando sono visibili, quindi l'estensione non scarica le altre pagine ma **fa quello che faresti tu**: scorre la lista, legge le card, clicca «Avanti», attende che la lista cambi e ripete. Parte dalla pagina aperta e va solo avanti. **Tieni la scheda aperta sulla ricerca** e non cambiare pagina durante l'estrazione; *Ferma* interrompe mantenendo quanto già raccolto.
 - **Ritmo**: una pagina alla volta con pause di 1,5–3,5 s, fino a 50 richieste in parallelo per dettagli e dati azienda (campo *Richieste in parallelo*), tetto di 40 pagine (LinkedIn mostra al massimo circa 1000 risultati).
+- **Senza limite di pagine** (interruttore nel popup, solo sui siti a lettura guidata: LinkedIn, Indeed, Leonardo): toglie il tetto del sito e va avanti finché c'è «Avanti» (resta un tetto tecnico di 200 pagine). Quando lo attivi compare un avviso: rischio di limitazione dell'account, tempi (≈ 3–5 s a pagina) e il fatto che **LinkedIn stesso** smette di paginare intorno ai 1000 risultati, per cui oltre quella soglia l'unico modo è restringere i filtri (data di pubblicazione, località, livello) ed estrarre una parte alla volta. Se la ricerca dichiara più di 1000 risultati, a fine estrazione compare un avviso che lo ricorda. L'opzione resta salvata con le altre.
+- **Pagine totali**: la nuova interfaccia non scrive «Pagina N di M», quindi l'ultima pagina viene **stimata e aggiornata a ogni pagina**: dal conteggio «N risultati» (al massimo ~1000) diviso per gli annunci letti davvero in una pagina, e dai pulsanti numerati della paginazione. Nel popup compare come «Pagina 5 di ~40 · 118 annunci su ~1.000» (la tilde indica una stima); se la stima viene superata mentre «Avanti» c'è ancora, il totale diventa ignoto e la barra di avanzamento passa a indeterminata invece di mostrare un numero sbagliato.
 - **Dettagli e dati azienda**: come sugli altri siti si scarica `/jobs/view/<id>/` (descrizione, contratto, modalità; settore e dimensione dell'azienda; link al profilo LinkedIn dell'azienda, usato anche nella colonna *LinkedIn*). Il paese viene dall'ultima parte del luogo («Roma, Lazio, Italia» → *Italia*).
 - **Rischio account**: sei autenticato col tuo profilo e i termini di LinkedIn vietano l'estrazione automatica; l'account potrebbe essere limitato. Usalo con moderazione, su ricerche piccole, a tuo rischio.
 - **Stato della verifica**: dettaglio e lista dell'interfaccia `/jobs/search/` sono verificati su pagine salvate reali (`linkedin-job-detail-page.html`, `linkedin-result-frame.html`: titolo, azienda, luogo, modalità, data, ID, totale risultati, «Pagina N di M» e pulsante «Avanti»). La lista sta in un iframe (`interop-iframe`, stessa origine): l'estensione lo legge da sola.
@@ -111,6 +113,7 @@ Premi **Salva profilo**. Tutto viene salvato in `chrome.storage.local` (solo sul
    - **Leggi anche i dettagli**: apre in background ogni annuncio per ottenere tipo di contratto, modalità di lavoro, descrizione e requisiti. Più preciso, ma molto più lento (≈ 1–2 s per annuncio).
    - **Dati aziende**: per ogni azienda scarica **un solo** annuncio di dettaglio e ne ricava settore, sede e paese (vedi sezione 4). Attivo di default.
    - **Evidenzia l'affinità nella pagina**: aggiunge un badge colorato alle card della pagina corrente.
+   - **Senza limite di pagine** (solo LinkedIn, Indeed e Leonardo): oltre il tetto di sicurezza del sito (40 pagine, 40 clic, 60 pagine). Attivandolo compare un avviso con rischi e tempi; vedi la sezione LinkedIn.
 4. Premi **Estrai annunci**. Barra di progresso e stato sono visibili nel popup; puoi chiuderlo: l'operazione continua e i risultati restano salvati. **Ferma** interrompe mantenendo quanto già raccolto.
 
 ### c) Leggi i risultati
@@ -172,10 +175,15 @@ Senza l'opzione **Dati aziende** (o *Leggi anche i dettagli*) settore e sede non
 
 ## 4b. Mappa aziende
 
-Il pulsante **Mappa** nel popup apre `map.html` in una nuova scheda: le aziende di **tutti** i siti estratti compaiono come punti sulla città della sede. Passando sopra un punto vedi il riepilogo, cliccandolo la scheda con gli annunci e i link.
+Il pulsante **Mappa** nel popup apre `map.html` in una nuova scheda: le aziende di **tutti** i siti estratti compaiono sulla città della sede.
+
+- **Da lontano (zoom < 11) una bolla per città**: il numero al centro è il totale degli **annunci** della città, la dimensione cresce con quel numero. Passando sopra vedi città, numero di aziende e di annunci e le aziende con più annunci; cliccando la mappa si avvicina alla città. Una città con una sola azienda resta un punto. I totali seguono i filtri attivi (paese, settore, fonte, ricerca).
+- **Da vicino un punto per azienda**, colorato per fonte. Passando sopra vedi il riepilogo dell'azienda **e i totali della sua città**; cliccando, la scheda con gli annunci e i link (anche qui con la riga *In città: N aziende · M annunci*).
+- Le aziende di una città non riconosciuta finiscono al centro del paese: la loro bolla è grigia, tratteggiata e spostata di lato, così non copre la città vera che spesso sta lì vicino (Italia ≈ Roma).
+- Nella barra in alto: aziende mostrate, annunci e numero di città.
 
 - **Unione per nome**: la stessa azienda trovata su StepStone e LinkedIn è un solo punto, con entrambe le fonti e gli annunci sommati.
-- **Coordinate solo locali**: la città si cerca in `cities.json` (≈300 città tedesche, austriache, svizzere e italiane più i centroidi dei paesi). Se la città non c'è, il punto va al centro del paese e la scheda lo segnala come *posizione approssimata*; se nemmeno il paese è noto, l'azienda non viene disegnata e il numero compare come *N senza posizione*. Per aggiungere città, modifica `cities.json` (chiavi in minuscolo, senza accenti); gli alias sono in `geo.js`.
+- **Coordinate solo locali**: la città si cerca in `cities.json` (≈400 città: tedesche, austriache, svizzere, tutti i capoluoghi italiani e i principali poli dell'hinterland milanese, più i centroidi dei paesi). Se la città non c'è, il punto va al centro del paese e la scheda lo segnala come *posizione approssimata*; se nemmeno il paese è noto, l'azienda non viene disegnata e il numero compare come *N senza posizione*. Per aggiungere città, modifica `cities.json` (chiavi in minuscolo, senza accenti); gli alias sono in `geo.js`.
 - **Indirizzi esatti** (casella nella barra, **spenta** di default): il punto va sull'**indirizzo della sede** invece che al centro della città. Vedi sotto.
 - **Aggiornamento live**: una nuova estrazione in un'altra scheda aggiorna la mappa senza spostare la vista.
 - **Rete**: la mappa carica le tessere (sfondo grigio) da `server.arcgisonline.com`, con © OpenStreetMap ed Esri. Quella richiesta rivela al server l'area che guardi e il tuo indirizzo IP, ma **nessun dato estratto viene inviato** (salvo gli indirizzi delle sedi, e solo con *Indirizzi esatti*). Leaflet è incluso in `vendor/leaflet/` (BSD-2-Clause).
@@ -243,7 +251,7 @@ npm install
 SCRAPER_FIXTURES=/percorso/alle/pagine npm test      # PowerShell: $env:SCRAPER_FIXTURES="C:\percorso"; npm test
 ```
 
-`npm test` esegue `sites.test.js` (registro dei siti, coerenza con il manifest, migrazione dello storage), `background.test.js` (service worker), `synthetic.test.js` (percorso StepStone su card sintetiche), `parse.test.js` (parser StepStone, aziende, XLSX), `totaljobs.test.js` (parser TotalJobs, stipendi e valuta), `linkedin.test.js` (dettaglio LinkedIn su pagina salvata; lettura guidata, timeout, Ferma e tetto di pagine su una lista sintetica), `paging.test.js` (lettura di tutte le pagine in parallelo, limite di concorrenza, ritentativi su 429, ordine dei risultati, errori parziali; una volta per sito con pagina di esempio; usa `fetch` simulato dentro jsdom), `popup.test.js` (popup, risultati per sito, pulsanti Pulisci cache e Mappa; senza pagine di esempio) e `geo.test.js` (coordinate da `cities.json`, alias, unione delle aziende tra siti, query e lettura della geocodifica degli indirizzi; senza jsdom né pagine di esempio). `map.js` non ha test automatici: va provato in Chrome.
+`npm test` esegue `sites.test.js` (registro dei siti, coerenza con il manifest, migrazione dello storage), `background.test.js` (service worker), `synthetic.test.js` (percorso StepStone su card sintetiche), `parse.test.js` (parser StepStone, aziende, XLSX), `totaljobs.test.js` (parser TotalJobs, stipendi e valuta), `linkedin.test.js` (dettaglio LinkedIn su pagina salvata; lettura guidata, timeout, Ferma, tetto di pagine, *Senza limite di pagine* e stima delle pagine totali su una lista sintetica), `paging.test.js` (lettura di tutte le pagine in parallelo, limite di concorrenza, ritentativi su 429, ordine dei risultati, errori parziali; una volta per sito con pagina di esempio; usa `fetch` simulato dentro jsdom), `popup.test.js` (popup, risultati per sito, pulsanti Pulisci cache e Mappa, interruttore e avviso *Senza limite di pagine*; senza pagine di esempio) e `geo.test.js` (coordinate da `cities.json`, alias, unione delle aziende tra siti, raggruppamento per città, query e lettura della geocodifica degli indirizzi; senza jsdom né pagine di esempio). `map.js` non ha test automatici: va provato in Chrome.
 
 I test coprono anche lista aziende, classificazione Main Business e generazione XLSX (rilettura con `openpyxl`, se installato: `pip install openpyxl`).
 

@@ -332,6 +332,50 @@ const rows = (doc, id = 'table') => doc.querySelector(`#${id} tbody`).rows;
     assert.equal(ss.doc.getElementById('concurrency').value, '7');
   });
 
+  await test('«Senza limite di pagine»: solo sui siti a lettura guidata, avviso quando attivo, inviato e ricordato', async () => {
+    const ss = await openPopup(BOTH(), { activeSite: 'stepstone' });
+    assert.equal(ss.doc.getElementById('unlimitedRow').hidden, true, 'StepStone legge già tutte le pagine');
+    assert.equal(ss.doc.getElementById('unlimitedWarn').hidden, true);
+
+    const li = await openPopup(BOTH(), { activeSite: 'linkedin' });
+    const d = li.doc;
+    assert.equal(d.getElementById('unlimitedRow').hidden, false);
+    assert.equal(d.getElementById('unlimitedSub').textContent, 'Normalmente si ferma a 40 pagine (~1.000 annunci)');
+    assert.equal(d.getElementById('unlimitedWarn').hidden, true, 'avviso nascosto finché lo switch è spento');
+    const sw = d.getElementById('unlimited');
+    sw.checked = true;
+    sw.dispatchEvent(new li.w.Event('change'));
+    assert.equal(d.getElementById('unlimitedWarn').hidden, false);
+    const warn = d.getElementById('unlimitedList').textContent;
+    assert.match(warn, /account/);
+    assert.match(warn, /1000 risultati/);
+    assert.match(warn, /restringi i filtri/);
+    assert.match(warn, /secondi a pagina/);
+    assert.match(warn, /tetto tecnico di 200 pagine/);
+    d.getElementById('btnScrape').click();
+    await tick();
+    assert.equal(li.sent.find((m) => m.type === 'START_SCRAPE').options.unlimited, true);
+    assert.equal(li.store.options.unlimited, true);
+
+    const again = await openPopup(li.store, { activeSite: 'linkedin' });
+    assert.equal(again.doc.getElementById('unlimited').checked, true, 'opzione ricordata');
+    assert.equal(again.doc.getElementById('unlimitedWarn').hidden, false, 'e avviso visibile alla riapertura');
+
+    const ind = await openPopup(li.store, { activeSite: 'indeed' });
+    assert.equal(ind.doc.getElementById('unlimitedSub').textContent, 'Normalmente si ferma a 40 clic su «Mostra più annunci»');
+    assert.match(ind.doc.getElementById('unlimitedList').textContent, /captcha/);
+    assert.doesNotMatch(ind.doc.getElementById('unlimitedList').textContent, /LinkedIn/);
+  });
+
+  await test('totale pagine ignoto: barra di avanzamento indeterminata', async () => {
+    const p = await openPopup(BOTH(), { activeSite: 'linkedin' });
+    await p.set({ 'scrapeState:linkedin': { status: 'running', text: 'Pagina 1 di ~3…', done: 1, total: 3, updatedAt: Date.now() } });
+    assert.equal(p.doc.getElementById('progress').getAttribute('value'), '1');
+    await p.set({ 'scrapeState:linkedin': { status: 'running', text: 'Pagina 4 · 75 annunci…', done: 0, total: null, updatedAt: Date.now() } });
+    assert.equal(p.doc.getElementById('progress').hasAttribute('value'), false);
+    assert.equal(p.doc.getElementById('progress').hidden, false);
+  });
+
   await test('errore NOT_RESULTS_PAGE: indica come aprire una ricerca su LinkedIn', async () => {
     const { doc } = await openPopup(BOTH(), { activeSite: 'linkedin', replies: { START_SCRAPE: { ok: false, error: 'NOT_RESULTS_PAGE' } } });
     doc.getElementById('btnScrape').click();

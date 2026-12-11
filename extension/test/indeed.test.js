@@ -168,7 +168,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BUTTON = '<button data-cy="show-more" class="css-ynm87x e8ju0x50"><span>Mostra più annunci</span></button>';
 
 /** Pagina con `first` card; ogni clic ne aggiunge `step` (ID univoci) fino a `total`, poi il pulsante sparisce. */
-async function moreTest({ total, first, step, broken = false, maxPages = null }) {
+async function moreTest({ total, first, step, broken = false, maxPages = null, unlimited = false }) {
   const cards = [...new JSDOM(readFixture(FX.indeed.result)).window.document.querySelectorAll('div.cardOutline')].slice(0, 6).map((c) => c.outerHTML);
   const cardAt = (i) => cards[i % cards.length].replace(/[0-9a-f]{16}/g, (m) => m.slice(0, 11) + String(i).padStart(5, '0'));
   const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, i) => cardAt(from + i)).join('');
@@ -198,7 +198,7 @@ async function moreTest({ total, first, step, broken = false, maxPages = null })
   if (maxPages) w.SSSites.byId('indeed').maxPages = maxPages;
 
   let resp;
-  listener({ type: 'SCRAPE', options: { concurrency: 2, enrich: false, companyDetails: false, highlight: false, _pause: [1, 2], _timing: { wait: 300 } } }, null, (r) => { resp = r; });
+  listener({ type: 'SCRAPE', options: { concurrency: 2, enrich: false, companyDetails: false, highlight: false, unlimited, _pause: [1, 2], _timing: { wait: 300 } } }, null, (r) => { resp = r; });
   assert.equal(resp.ok, true, JSON.stringify(resp));
   const t0 = Date.now();
   while (!(store['scrapeState:indeed'] && ['done', 'error'].includes(store['scrapeState:indeed'].status))) {
@@ -233,7 +233,14 @@ async function moreTests() {
   assert.equal(r.clicks, 3);
   assert.equal(r.results.jobs.length, 60);
   assert.ok(r.results.meta.warnings.some((w) => /limite di sicurezza/.test(w)));
+  assert.ok(r.results.meta.warnings.some((w) => /Senza limite di pagine/.test(w)), 'suggerisce l\'opzione');
   n++; console.log('  ✓ tetto di clic (maxPages) rispettato, con avviso');
+
+  r = await moreTest({ total: 300, first: 15, step: 15, maxPages: 3, unlimited: true });
+  assert.equal(r.clicks, 19);
+  assert.equal(r.results.jobs.length, 300);
+  assert.deepEqual(r.results.meta.warnings, []);
+  n++; console.log('  ✓ «Senza limite di pagine»: ignora maxPages e legge tutte le 300 card');
 }
 
 moreTests().then(() => {

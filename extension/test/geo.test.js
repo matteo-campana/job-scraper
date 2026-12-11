@@ -147,4 +147,45 @@ test('cities.json: chiavi già normalizzate e coordinate valide', () => {
   assert.ok(Object.keys(TABLE.cities).length > 100);
 });
 
+test('groupByCity: una città, totali di aziende e annunci; alias nello stesso gruppo; più annunci prima', () => {
+  const co = (name, city, country, jobs, extra = {}) => {
+    const c = { name, city, country, jobs, ...extra };
+    c.geo = extra.geo || G.resolve(c, TABLE, null);
+    return c;
+  };
+  const list = [
+    co('Acme', 'Roma', 'Italia', 3),
+    co('Beta', 'Rome', 'Italia', 10),       // alias: stessa città
+    co('Gamma', 'Milano', 'Italia', 2),
+    co('Delta', 'Roma, Lazio', 'Italia', 1),
+    co('Senza posizione', 'Atlantis', 'Narnia', 5),
+    co('Ignota 1', 'Paesino', 'Germania', 1),
+    co('Ignota 2', 'Altrove', 'Germania', 2)
+  ];
+  const groups = G.groupByCity(list, TABLE);
+  assert.equal(groups.length, 3, 'Roma, Milano e "Germania" (approssimate); quella senza posizione è esclusa');
+  const [roma, de, mi] = groups;
+  assert.equal(roma.label, 'Roma, Italia', 'etichetta dalla città');
+  assert.deepEqual(roma.companies.map((c) => c.name), ['Beta', 'Acme', 'Delta']);
+  assert.equal(roma.jobs, 14);
+  assert.equal(roma.approx, false);
+  assert.deepEqual([roma.lat, roma.lon], [list[0].geo.lat, list[0].geo.lon]);
+  assert.equal(de.label, 'Germania');
+  assert.equal(de.approx, true);
+  assert.equal(de.jobs, 3);
+  assert.deepEqual(de.companies.map((c) => c.name), ['Ignota 2', 'Ignota 1']);
+  assert.equal(mi.jobs, 2);
+  assert.deepEqual(G.groupByCity([], TABLE), []);
+});
+
+test('groupByCity: con «Indirizzi esatti» una sede geocodificata resta nella sua città', () => {
+  const roma = G.locate('Roma', 'Italia', TABLE);
+  const a = { name: 'A', city: 'Roma', country: 'Italia', jobs: 2, geo: { lat: roma.lat + 0.03, lon: roma.lon - 0.02, approx: false, exact: true } };
+  const b = { name: 'B', city: 'Roma', country: 'Italia', jobs: 1, geo: { ...roma } };
+  const groups = G.groupByCity([a, b], TABLE);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].jobs, 3);
+  assert.deepEqual([groups[0].lat, groups[0].lon], [roma.lat, roma.lon], 'la bolla sta sul centro della città');
+});
+
 console.log(`geo.test.js: ${n} test OK`);

@@ -29,7 +29,9 @@
     milan: 'milano', rome: 'roma', turin: 'torino', genoa: 'genova',
     brussels: 'bruxelles', brussel: 'bruxelles',
     copenhagen: 'copenaghen', kobenhavn: 'copenaghen', kopenhagen: 'copenaghen',
-    parigi: 'paris', bangalore: 'bengaluru'
+    parigi: 'paris', bangalore: 'bengaluru',
+    naples: 'napoli', florence: 'firenze', venice: 'venezia', padua: 'padova', mantua: 'mantova', syracuse: 'siracusa',
+    "reggio nell'emilia": 'reggio emilia', 'reggio di calabria': 'reggio calabria'
   };
 
   /** Varianti da provare, dalla più precisa: "Garching bei München" → anche "garching"; "Alba (Cuneo)" → "alba". */
@@ -130,6 +132,38 @@
     return c.country ? c.city + ', ' + c.country : c.city;
   }
 
+  /** Chiave di un punto: stesse coordinate (a 4 decimali, ~10 m) → stesso punto. */
+  const pointKey = (lat, lon) => lat.toFixed(4) + ',' + lon.toFixed(4);
+
+  /**
+   * Aziende raggruppate per città, con i totali: una bolla per città sulla mappa vista da lontano.
+   * La città è il punto della tabella locale (lo stesso per "Munich" e "München"); con «Indirizzi esatti»
+   * una sede geocodificata resta nella sua città. Le aziende con posizione approssimata (centro del Paese)
+   * formano un gruppo a parte, etichettato col solo Paese.
+   * @param {object[]} list   aziende con .geo (quelle senza vengono ignorate), già filtrate
+   * @param {object} table    cities.json
+   * @returns {{key: string, label: string, lat: number, lon: number, approx: boolean, companies: object[], jobs: number}[]}
+   *          per numero di annunci decrescente; dentro ogni gruppo le aziende con più annunci prima
+   */
+  function groupByCity(list, table) {
+    const groups = new Map();
+    for (const c of list || []) {
+      if (!c || !c.geo) continue;
+      const centre = c.geo.exact ? (locate(c.city, c.country, table) || c.geo) : c.geo;
+      const key = (centre.approx ? '~' : '') + pointKey(centre.lat, centre.lon);
+      let g = groups.get(key);
+      if (!g) {
+        g = { key, label: centre.approx ? (c.country || place(c)) : place(c), lat: centre.lat, lon: centre.lon, approx: !!centre.approx, companies: [], jobs: 0 };
+        groups.set(key, g);
+      }
+      g.companies.push(c);
+      g.jobs += c.jobs || 0;
+    }
+    const byJobs = (a, b) => (b.jobs || 0) - (a.jobs || 0);
+    for (const g of groups.values()) g.companies.sort((a, b) => byJobs(a, b) || String(a.name).localeCompare(String(b.name), 'it'));
+    return Array.from(groups.values()).sort((a, b) => byJobs(a, b) || a.label.localeCompare(b.label, 'it'));
+  }
+
   /** Stessa azienda su siti diversi: gli ID sono per-sito, quindi si unisce per nome normalizzato. */
   const nameKey = (name) => Companies.companyKey({ company: name });
 
@@ -176,7 +210,7 @@
   }
 
   const api = {
-    ALIASES, GEOCODER_URL, MAX_KM_FROM_CITY, normKey, candidates, locate, spiral, place, mergeSites,
+    ALIASES, GEOCODER_URL, MAX_KM_FROM_CITY, normKey, candidates, locate, spiral, place, mergeSites, pointKey, groupByCity,
     addressQuery, geocodeUrl, parseGeocode, distanceKm, resolve
   };
   root.SSGeo = api;

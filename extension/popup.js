@@ -112,9 +112,39 @@
       concurrency: Math.min(viewSite.maxConcurrency || 50, Math.max(1, parseInt($('concurrency').value, 10) || 50)),
       enrich: $('enrich').checked,
       companyDetails: $('companyDetails').checked,
-      highlight: $('highlight').checked
+      highlight: $('highlight').checked,
+      // conta solo sui siti a lettura guidata con un tetto di pagine (content.js); altrove è ignorata
+      unlimited: $('unlimited').checked
     };
   }
+
+  /**
+   * «Senza limite di pagine»: visibile solo sui siti a lettura guidata con un tetto (LinkedIn, Indeed, Workday).
+   * Quando è attivo compare l'avviso: rischi del sito, tempi, tetto tecnico.
+   */
+  function applyUnlimited() {
+    const site = viewSite;
+    const unit = site.paging === 'more' ? 'clic su «Mostra più annunci»' : 'pagine';
+    $('unlimitedRow').hidden = !site.maxPages;
+    $('unlimitedSub').textContent = site.maxPages
+      ? `Normalmente si ferma a ${site.maxPages} ${unit}` + (site.resultsCap ? ` (~${String(site.resultsCap).replace(/\B(?=(\d{3})+(?!\d))/g, '.')} annunci)` : '')
+      : '';
+    const on = !!site.maxPages && $('unlimited').checked;
+    $('unlimitedWarn').hidden = !on;
+    const list = $('unlimitedList');
+    list.textContent = '';
+    if (!on) return;
+    const items = (site.unlimitedWarn || []).concat(
+      `Tempo: circa 3–5 secondi a pagina (100 pagine ≈ 5–8 minuti). Tieni la scheda aperta; «Ferma» conserva quanto già letto.`,
+      `Resta un tetto tecnico di ${SSSites.UNLIMITED_PAGES} ${unit}.`
+    );
+    for (const t of items) {
+      const li = document.createElement('li');
+      li.textContent = t;
+      list.appendChild(li);
+    }
+  }
+  $('unlimited').addEventListener('change', applyUnlimited);
 
   $('btnScrape').addEventListener('click', async () => {
     const options = readOptions();
@@ -150,6 +180,7 @@
     $('btnCancel').hidden = !running;
     $('progress').hidden = !running;
     if (running && st.total) { $('progress').max = st.total; $('progress').value = st.done || 0; }
+    else if (running) $('progress').removeAttribute('value'); // totale ignoto: barra indeterminata
     if (st) setStatus(st.text, st.status === 'error' ? 'err' : st.status === 'done' ? 'ok' : '');
   }
 
@@ -396,6 +427,7 @@
     note.textContent = site.note || '';
     note.hidden = !site.note;
     applyConcurrencyLimit();
+    applyUnlimited();
   }
 
   /** Alcuni siti (LinkedIn) accettano poche richieste in parallelo: il campo non supera il loro massimo. */
@@ -428,7 +460,9 @@
       $('enrich').checked = !!options.enrich;
       $('companyDetails').checked = options.companyDetails !== false;
       $('highlight').checked = options.highlight !== false;
+      $('unlimited').checked = !!options.unlimited;
     }
+    applyUnlimited();
     applyConcurrencyLimit(); // dopo le opzioni salvate: il massimo del sito vince
     results = stored[SSSites.resultsKey(viewSite)] || null;
     render();
