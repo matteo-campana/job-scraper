@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const EXT = path.join(__dirname, '..');
 const G = require(path.join(EXT, 'geo.js'));
+const C = require(path.join(EXT, 'companies.js'));
 const TABLE = require(path.join(EXT, 'cities.json'));
 
 const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
@@ -239,6 +240,49 @@ test('Irlanda, Danimarca e Svezia: ø, æ, å e nomi italiani/inglesi', () => {
   assert.equal(G.normKey('Bagsværd'), 'bagsvaerd');
   assert.equal(G.locate('Umeå', '', TABLE).approx, false);
   for (const k of ['Éire', 'Danmark', 'Dänemark', 'Sverige', 'Suède']) assert.equal(G.locate('Byn', k, TABLE).approx, true, k);
+});
+
+test('resto d\'Europa: nomi locali, italiani e inglesi; lettere speciali; Monaco decisa dal Paese', () => {
+  const same = (a, b) => {
+    const pa = G.locate(a, '', TABLE), pb = G.locate(b, '', TABLE);
+    assert.ok(pa && pb && !pa.approx && !pb.approx, `${a} / ${b} non trovate`);
+    assert.deepEqual([pa.lat, pa.lon], [pb.lat, pb.lon], `${a} ≠ ${b}`);
+  };
+  same('Praga', 'Praha');
+  same('Prague', 'Praha 4');
+  same('Bucarest', 'București');
+  same('Cluj', 'Cluj-Napoca');
+  same('Atene', 'Athens');
+  same('Salonicco', 'Thessaloniki');
+  same('Lubiana', 'Ljubljana');
+  same('Zagabria', 'Zagreb');
+  same('Belgrado', 'Beograd');
+  same('Tiranë', 'Tirana');
+  same('Prishtinë', 'Priština');
+  same('Kiev', 'Kyiv');
+  same('Leopoli', 'Lviv');
+  same('Helsingfors', 'Greater Helsinki');
+  same('Mosca', 'Moscow');
+  same('San Pietroburgo', 'Sankt-Peterburg');
+  same('Lussemburgo', 'Luxembourg');
+  same("St. Julian's", 'San Ġiljan');
+  same('Chișinău', 'Kishinev');
+  same('İstanbul', 'Istanbul');
+  for (const c of ['Reykjavík', 'Garðabær', 'Ħamrun', 'Diyarbakır', 'Győr', 'Tallinn', 'Rīga', 'Kaunas', 'Bratislava', 'Sofia', 'Nicosia', 'Vaduz', 'Andorra la Vella', 'San Marino', 'Città del Vaticano', 'Sarajevo', 'Podgorica', 'Skopje', 'Oslo', 'Tórshavn']) {
+    assert.equal(G.locate(c, '', TABLE).approx, false, c);
+  }
+  assert.equal(G.normKey('Đakovo Þorlákshöfn'), 'dakovo thorlakshofn');
+  // «Monaco» da sola resta Monaco di Baviera; con il Paese del Principato è Monte-Carlo
+  same('Monaco', 'München');
+  same('Monaco di Baviera', 'München');
+  const mc = G.locate('Monaco', C.countryName('MC'), TABLE);
+  assert.deepEqual([mc.lat, mc.lon], [G.locate('Monte Carlo', '', TABLE).lat, G.locate('Monte Carlo', '', TABLE).lon]);
+  // ogni codice paese europeo (paese della sede su LinkedIn) ha almeno il centro del Paese
+  const codes = 'DE AT CH IT NL BE FR LU ES PT GB IE PL CZ DK SE NO FI IS EE LV LT SK HU SI HR RO BG GR CY MT LI AD SM MC VA RS BA ME MK AL XK MD UA BY TR RU GI JE GG IM FO'.split(' ');
+  for (const c of codes) assert.ok(G.locate('Paesino ignoto', C.countryName(c), TABLE), c);
+  for (const k of ['Česko', 'Magyarország', 'Hrvatska', 'Shqipëria', 'Türkiye', 'Ísland', 'Bosnia ed Erzegovina', 'Ucraina', 'Bielorussia']) {
+    assert.equal(G.locate('Paesino ignoto', k, TABLE).approx, true, k);
+  }
 });
 
 test('cities.json: chiavi già normalizzate e coordinate valide', () => {

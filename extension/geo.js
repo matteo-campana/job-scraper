@@ -14,7 +14,10 @@
   function normKey(s) {
     return String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
       .replace(/ß/g, 'ss').replace(/ł/g, 'l').replace(/ø/g, 'o').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
-      .replace(/\s+/g, ' ').trim(); // "Łódź" → "lodz", "København" → "kobenhavn", "Næstved" → "naestved": ł, ø, æ non si scompongono
+      .replace(/[đð]/g, 'd').replace(/þ/g, 'th').replace(/ħ/g, 'h').replace(/ı/g, 'i')
+      .replace(/\s+/g, ' ').trim();
+    // lettere che NFKD non scompone: "Łódź" → "lodz", "København" → "kobenhavn", "Næstved" → "naestved",
+    // "Đakovo" → "dakovo", "Garðabær" → "gardabaer", "Þorlákshöfn" → "thorlakshofn", "Ħamrun" → "hamrun", "Diyarbakır" → "diyarbakir"
   }
 
   // ================================================================
@@ -22,7 +25,7 @@
   //  Servono solo per i nomi che la tabella non contiene già (lì ci sono es. "colonia", "vienna").
   // ================================================================
   const ALIASES = {
-    munich: 'munchen', muenchen: 'munchen', monaco: 'munchen',
+    munich: 'munchen', muenchen: 'munchen', monaco: 'munchen', 'monaco di baviera': 'munchen', // il Principato: vedi BY_COUNTRY
     cologne: 'koln', koeln: 'koln',
     nuremberg: 'nurnberg', nuernberg: 'nurnberg',
     hanover: 'hannover', francoforte: 'frankfurt',
@@ -75,7 +78,67 @@
     arhus: 'aarhus', alborg: 'aalborg', lyngby: 'kongens lyngby', 'lyngby-taarbaek': 'kongens lyngby', elsinore: 'helsingor',
     elsinor: 'helsingor', 'greater copenhagen': 'copenaghen',
     // Svezia
-    stoccolma: 'stockholm', gothenburg: 'goteborg', gotheborg: 'goteborg', gotenburg: 'goteborg', malmoe: 'malmo', upsala: 'uppsala'
+    stoccolma: 'stockholm', gothenburg: 'goteborg', gotheborg: 'goteborg', gotenburg: 'goteborg', malmoe: 'malmo', upsala: 'uppsala',
+    // Finlandia (anche i nomi svedesi) e Åland
+    helsingfors: 'helsinki', esbo: 'espoo', vanda: 'vantaa', abo: 'turku', tammerfors: 'tampere', uleaborg: 'oulu',
+    vasa: 'vaasa', borga: 'porvoo', tavastehus: 'hameenlinna', villmanstrand: 'lappeenranta', kyrkslatt: 'kirkkonummi',
+    maarianhamina: 'mariehamn',
+    // Norvegia, Islanda
+    tromsoe: 'tromso', baerum: 'sandvika',
+    // Paesi baltici
+    vilna: 'vilnius', wilno: 'vilnius', kovno: 'kaunas', memel: 'klaipeda', 'tallin': 'tallinn',
+    // Cechia, Slovacchia, Ungheria
+    praga: 'praha', prague: 'praha', prag: 'praha', pilsen: 'plzen', budweis: 'ceske budejovice', karlsbad: 'karlovy vary',
+    'mahrisch-ostrau': 'ostrava', pressburg: 'bratislava', presburgo: 'bratislava', kaschau: 'kosice',
+    'praha 1': 'praha', 'praha 4': 'praha', 'praha 5': 'praha', 'praha 8': 'praha',
+    // Slovenia, Croazia
+    lubiana: 'ljubljana', laibach: 'ljubljana', capodistria: 'koper', pirano: 'piran',
+    zagabria: 'zagreb', agram: 'zagreb', spalato: 'split', fiume: 'rijeka', pola: 'pula', sebenico: 'sibenik', rovigno: 'rovinj',
+    parenzo: 'porec', varasdino: 'varazdin',
+    // Romania, Bulgaria, Moldova
+    bucarest: 'bucuresti', bucharest: 'bucuresti', bukarest: 'bucuresti', cluj: 'cluj-napoca',
+    'cluj napoca': 'cluj-napoca', temesvar: 'timisoara', jassy: 'iasi', costanza: 'constanta', 'tirgu mures': 'targu mures',
+    'targu-mures': 'targu mures', hermannstadt: 'sibiu', grosswardein: 'oradea',
+    sofija: 'sofia', sofiya: 'sofia', filippopoli: 'plovdiv', 'veliko turnovo': 'veliko tarnovo',
+    kishinev: 'chisinau', chisinev: 'chisinau', 'beltsy': 'balti',
+    // Grecia, Cipro, Malta
+    atene: 'athina', athens: 'athina', athen: 'athina', athenes: 'athina', salonicco: 'thessaloniki', salonika: 'thessaloniki',
+    salonique: 'thessaloniki', thessaloniki: 'thessaloniki', patrasso: 'patra', patras: 'patra', iraklio: 'heraklion',
+    irakleio: 'heraklion', larissa: 'larisa', rhodes: 'rodi', rodos: 'rodi', pireo: 'piraeus', peiraias: 'piraeus',
+    maroussi: 'marousi', amarousio: 'marousi', kifissia: 'kifisia', corfu: 'kerkyra', 'greater athens': 'athina',
+    lefkosia: 'nicosia', lefkosa: 'nicosia', lemesos: 'limassol', larnaka: 'larnaca', pafos: 'paphos',
+    'la valletta': 'valletta', 'st. julian\'s': "st julian's", "saint julian's": "st julian's", 'st julians': "st julian's",
+    'san giljan': "st julian's", 'san gwan': 'san gwann',
+    // Lussemburgo, microstati
+    lussemburgo: 'luxembourg', luxemburg: 'luxembourg', letzebuerg: 'luxembourg', 'luxembourg city': 'luxembourg',
+    'ville de luxembourg': 'luxembourg', 'luxembourg-ville': 'luxembourg', 'esch-alzette': 'esch-sur-alzette',
+    escaldes: 'escaldes-engordany', 'andorra-la-vella': 'andorra la vella', 'citta di san marino': 'san marino',
+    'monte carlo': 'monte-carlo', montecarlo: 'monte-carlo', 'vatican city': 'citta del vaticano', vaticano: 'citta del vaticano',
+    // Balcani occidentali
+    belgrado: 'beograd', belgrade: 'beograd', belgrad: 'beograd', 'new belgrade': 'novi beograd', 'nuova belgrado': 'novi beograd',
+    'banjaluka': 'banja luka', skopie: 'skopje', tirane: 'tirana', durazzo: 'durres', durresi: 'durres', valona: 'vlore',
+    vlora: 'vlore', shkodra: 'shkoder', korca: 'korce', saranda: 'sarande', 'santi quaranta': 'sarande',
+    prishtina: 'pristina', prishtine: 'pristina', pec: 'peje', peja: 'peje', gjakova: 'gjakove', mitrovica: 'mitrovice',
+    // Ucraina, Bielorussia
+    kiev: 'kyiv', odessa: 'odesa', kiew: 'kyiv', kyjiw: 'kyiv', kyjiv: 'kyiv', kharkov: 'kharkiv', charkiv: 'kharkiv', dnepr: 'dnipro',
+    dnipropetrovsk: 'dnipro', leopoli: 'lviv', lvov: 'lviv', lwow: 'lviv', lemberg: 'lviv', zaporizhia: 'zaporizhzhia',
+    zaporozhye: 'zaporizhzhia', vinnytsya: 'vinnytsia', vinnitsa: 'vinnytsia', uzhgorod: 'uzhhorod', 'ivano frankivsk': 'ivano-frankivsk',
+    gomel: 'homel', grodno: 'hrodna', vitsebsk: 'vitebsk', mogilev: 'mahilyow', mahiliou: 'mahilyow', bobruisk: 'babruysk',
+    // Turchia, Russia europea
+    smirne: 'izmir', izmit: 'kocaeli', adapazari: 'sakarya', istambul: 'istanbul',
+    mosca: 'moskva', moscow: 'moskva', moskau: 'moskva', moscou: 'moskva', 'san pietroburgo': 'sankt-peterburg',
+    'sankt peterburg': 'sankt-peterburg', 'saint petersburg': 'sankt-peterburg', 'sankt petersburg': 'sankt-peterburg', 'saint-petersbourg': 'sankt-peterburg',
+    'rostov-na-donu': 'rostov-on-don', 'rostov sul don': 'rostov-on-don', 'nizhniy novgorod': 'nizhny novgorod',
+    // Dipendenze della Corona, Fær Øer
+    gibilterra: 'gibraltar', 'saint helier': 'st helier', 'st. helier': 'st helier', 'saint peter port': 'st peter port',
+    'st. peter port': 'st peter port', thorshavn: 'torshavn'
+  };
+
+  // Omonimi che decide il Paese: «Monaco» da sola è Monaco di Baviera (nome italiano di München),
+  // ma con il Paese «Monaco» o «Principato di Monaco» è il Principato. Paese normalizzato → { città → chiave }.
+  const MONACO = { monaco: 'monte-carlo' };
+  const BY_COUNTRY = {
+    monaco: MONACO, 'principato di monaco': MONACO, 'principaute de monaco': MONACO, 'principality of monaco': MONACO
   };
 
   /** Varianti da provare, dalla più precisa: "Garching bei München" → anche "garching"; "Alba (Cuneo)" → "alba"; "Area metropolitana di Londra" → "londra". */
@@ -103,9 +166,10 @@
   function locate(city, country, table) {
     const cities = (table && table.cities) || {};
     const countries = (table && table.countries) || {};
+    const local = BY_COUNTRY[normKey(country)] || {};
     for (const c of candidates(city)) {
       if (!c) continue;
-      const p = cities[c] || cities[ALIASES[c]];
+      const p = cities[local[c]] || cities[c] || cities[ALIASES[c]];
       if (valid(p)) return { lat: p[0], lon: p[1], approx: false };
     }
     // la "città" a volte è già il Paese (annunci con solo "Germania")
@@ -257,7 +321,7 @@
   }
 
   const api = {
-    ALIASES, GEOCODER_URL, MAX_KM_FROM_CITY, normKey, candidates, locate, spiral, place, mergeSites, pointKey, groupByCity,
+    ALIASES, BY_COUNTRY, GEOCODER_URL, MAX_KM_FROM_CITY, normKey, candidates, locate, spiral, place, mergeSites, pointKey, groupByCity,
     addressQuery, geocodeUrl, parseGeocode, distanceKm, resolve
   };
   root.SSGeo = api;
