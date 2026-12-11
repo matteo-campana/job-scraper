@@ -300,3 +300,5 @@ StepStone, TotalJobs, LinkedIn e Indeed sono marchi dei rispettivi titolari; que
 approvato da StepStone, TotalJobs, LinkedIn o Indeed.
 
 Vuoi contribuire? Leggi [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Documentazione completa (guida utente, architettura, modello dati, aggiunta di un sito): [wiki](wiki/Home.md).
