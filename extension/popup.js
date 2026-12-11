@@ -112,9 +112,51 @@
       concurrency: Math.min(viewSite.maxConcurrency || 50, Math.max(1, parseInt($('concurrency').value, 10) || 50)),
       enrich: $('enrich').checked,
       companyDetails: $('companyDetails').checked,
-      highlight: $('highlight').checked
+      highlight: $('highlight').checked,
+      // conta solo sui siti a lettura guidata con un tetto di pagine (content.js); altrove è ignorata
+      unlimited: $('unlimited').checked,
+      append: $('append').checked
     };
   }
+
+  /**
+   * «Senza limite di pagine»: visibile solo sui siti a lettura guidata con un tetto (LinkedIn, Indeed, Workday).
+   * Quando è attivo compare l'avviso: rischi del sito, tempi, tetto tecnico.
+   */
+  function applyUnlimited() {
+    const site = viewSite;
+    const unit = site.paging === 'more' ? 'clic su «Mostra più annunci»' : 'pagine';
+    $('unlimitedRow').hidden = !site.maxPages;
+    $('unlimitedSub').textContent = site.maxPages
+      ? `Normalmente si ferma a ${site.maxPages} ${unit}` + (site.resultsCap ? ` (~${String(site.resultsCap).replace(/\B(?=(\d{3})+(?!\d))/g, '.')} annunci)` : '')
+      : '';
+    const on = !!site.maxPages && $('unlimited').checked;
+    $('unlimitedWarn').hidden = !on;
+    const list = $('unlimitedList');
+    list.textContent = '';
+    if (!on) return;
+    const items = (site.unlimitedWarn || []).concat(
+      `Tempo: circa 3–5 secondi a pagina (100 pagine ≈ 5–8 minuti). Tieni la scheda aperta; «Ferma» conserva quanto già letto.`,
+      `Resta un tetto tecnico di ${SSSites.UNLIMITED_PAGES} ${unit}.`
+    );
+    for (const t of items) {
+      const li = document.createElement('li');
+      li.textContent = t;
+      list.appendChild(li);
+    }
+  }
+  $('unlimited').addEventListener('change', applyUnlimited);
+
+  /** Sottotitolo di «Aggiungi ai risultati esistenti»: a cosa si aggiunge (risultati salvati del sito mostrato). */
+  function applyAppend() {
+    const n = (results && results.jobs && results.jobs.length) || 0;
+    const site = resultSite().label;
+    $('appendSub').textContent = !$('append').checked
+      ? `Unisce l'estrazione a quella salvata invece di sostituirla`
+      : n ? `Si aggiunge ${n === 1 ? "all'annuncio già salvato" : `ai ${n} annunci già salvati`} per ${site}; i doppioni si contano una volta`
+        : `Nessun risultato salvato per ${site}: la prima estrazione parte da zero`;
+  }
+  $('append').addEventListener('change', applyAppend);
 
   $('btnScrape').addEventListener('click', async () => {
     const options = readOptions();
@@ -150,6 +192,7 @@
     $('btnCancel').hidden = !running;
     $('progress').hidden = !running;
     if (running && st.total) { $('progress').max = st.total; $('progress').value = st.done || 0; }
+    else if (running) $('progress').removeAttribute('value'); // totale ignoto: barra indeterminata
     if (st) setStatus(st.text, st.status === 'error' ? 'err' : st.status === 'done' ? 'ok' : '');
   }
 
@@ -225,12 +268,17 @@
     renderCompanies();
 
     renderWarnings((results && results.meta.warnings) || []);
+    applyAppend();
 
     if (!jobs.length) { $('summary').textContent = 'Nessun risultato.'; return; }
     const m = results.meta;
+    const runs = (m.searches || []).length;
+    const pages = `pagine ${m.pagesScraped[0]}–${m.pagesScraped[1]}` + (m.totalResults ? ` di ~${m.totalResults} risultati totali` : '');
     $('summary').textContent =
-      `${jobs.length} annunci (pagine ${m.pagesScraped[0]}–${m.pagesScraped[1]}` +
-      (m.totalResults ? ` di ~${m.totalResults} risultati totali` : '') + ')' + (m.pagesFailed && m.pagesFailed.length ? ` — ⚠ pagine non lette: ${m.pagesFailed.join(', ')}` : '') + (m.cancelled ? ' — interrotto' : '');
+      (runs > 1
+        ? `${jobs.length} annunci da ${runs} estrazioni (ultima: ${m.added} nuovi su ${m.read} letti, ${pages})`
+        : `${jobs.length} annunci (${pages})`) +
+      (m.pagesFailed && m.pagesFailed.length ? ` — ⚠ pagine non lette: ${m.pagesFailed.join(', ')}` : '') + (m.cancelled ? ' — interrotto' : '');
 
     for (const j of jobs) {
       const tr = document.createElement('tr');
@@ -325,13 +373,32 @@
     download(`${filePrefix()}-aziende-${stamp()}.csv`, 'text/csv;charset=utf-8', toCsv(SSCompanies.COMPANY_COLUMNS, results.companies));
   });
 
-  // XLSX: un solo file con due fogli. "Aziende" per primo: è la tabella di lavoro dell'utente.
+  // Storico delle estrazioni unite con «Aggiungi ai risultati esistenti»
+  const SEARCH_COLUMNS = [
+    { key: 'date', label: 'Data' },
+    { key: 'searchTitle', label: 'Ricerca' },
+    { key: 'pageUrl', label: 'Link ricerca', link: true },
+    { key: 'totalResults', label: 'Risultati dichiarati', number: true },
+    { key: 'pages', label: 'Pagine' },
+    { key: 'read', label: 'Annunci letti', number: true },
+    { key: 'added', label: 'Nuovi', number: true }
+  ];
+  const searchRow = (r) => ({
+    ...r,
+    date: (r.scrapedAt || '').replace('T', ' ').slice(0, 16),
+    pages: (r.pagesScraped || []).join('–') + (r.cancelled ? ' (interrotta)' : '')
+  });
+
+  // XLSX: "Aziende" per primo (è la tabella di lavoro dell'utente), poi "Annunci"; "Estrazioni" solo per risultati uniti.
   $('btnXlsx').addEventListener('click', () => {
     if (!results) return;
-    const bytes = SSXlsx.buildXlsx([
+    const sheets = [
       { name: 'Aziende', columns: SSCompanies.COMPANY_COLUMNS, rows: results.companies || [] },
       { name: 'Annunci', columns: JOB_COLUMNS, rows: results.jobs.map(jobRow) }
-    ]);
+    ];
+    const searches = (results.meta && results.meta.searches) || [];
+    if (searches.length > 1) sheets.push({ name: 'Estrazioni', columns: SEARCH_COLUMNS, rows: searches.map(searchRow) });
+    const bytes = SSXlsx.buildXlsx(sheets);
     download(`${filePrefix()}-${stamp()}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes);
   });
 
@@ -396,6 +463,7 @@
     note.textContent = site.note || '';
     note.hidden = !site.note;
     applyConcurrencyLimit();
+    applyUnlimited();
   }
 
   /** Alcuni siti (LinkedIn) accettano poche richieste in parallelo: il campo non supera il loro massimo. */
@@ -428,7 +496,10 @@
       $('enrich').checked = !!options.enrich;
       $('companyDetails').checked = options.companyDetails !== false;
       $('highlight').checked = options.highlight !== false;
+      $('unlimited').checked = !!options.unlimited;
+      $('append').checked = !!options.append;
     }
+    applyUnlimited();
     applyConcurrencyLimit(); // dopo le opzioni salvate: il massimo del sito vince
     results = stored[SSSites.resultsKey(viewSite)] || null;
     render();

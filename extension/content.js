@@ -571,7 +571,22 @@
     return finishScrape({ byPage, failedPages, totalResults: pg.totalResults, opts, warnings, href, profile });
   }
 
-  /** Fase finale comune: dedup, dettagli e dati aziende opzionali, matching, salvataggio. */
+  const jobKey = (j) => j.id || j.url;
+  /** Campi già letti di un annuncio salvato da riusare se la nuova lettura non li ha (dettaglio, azienda, data). */
+  const KEEP_FIELDS = ['contractType', 'workType', 'salary', 'currency', 'postedAt', 'description', 'requirements', 'benefits', 'employmentType', 'companyInfo'];
+  /** Estrazioni ricordate nei risultati uniti (le più vecchie si scartano). */
+  const MAX_SEARCHES = 100;
+
+  /** Storico delle estrazioni di risultati salvati; quelli di versioni precedenti (senza storico) valgono come una. */
+  function previousSearches(prev) {
+    const m = prev.meta || {};
+    if (Array.isArray(m.searches)) return m.searches;
+    const n = (prev.jobs || []).length;
+    return [{ pageUrl: m.pageUrl || '', searchTitle: m.searchTitle || '', scrapedAt: m.scrapedAt || '', totalResults: m.totalResults || null,
+      pagesScraped: m.pagesScraped || [0, 0], pagesFailed: m.pagesFailed || [], cancelled: !!m.cancelled, read: n, added: n }];
+  }
+
+  /** Fase finale comune: dedup, unione opzionale coi risultati salvati, dettagli e dati aziende, matching, salvataggio. */
   async function finishScrape(ctx) {
     const { byPage, failedPages, totalResults, opts, warnings, href, profile } = ctx;
     // unione in ordine di pagina; dedup per id
@@ -584,12 +599,31 @@
     const firstPage = readPages.length ? Math.min(...readPages) : 0;
 
     let jobs = Array.from(byId.values());
+    const read = jobs.length;
+
+    // --- «Aggiungi ai risultati esistenti»: si riparte da quelli salvati per questo sito
+    const rKey = Sites.resultsKey(SITE);
+    const prev = opts.append ? ((await chrome.storage.local.get(rKey))[rKey] || null) : null;
+    const prevById = new Map(((prev && prev.jobs) || []).map((j) => [jobKey(j), j]));
+    if (prev) {
+      // annunci già salvati: si tengono i dati già letti (dettaglio, azienda) così non si riscaricano
+      for (const j of jobs) {
+        const old = prevById.get(jobKey(j));
+        if (old) for (const f of KEEP_FIELDS) if (!j[f] && old[f]) j[f] = old[f];
+      }
+      // aziende già note: un dettaglio in meno da scaricare
+      const infoByCompany = new Map();
+      for (const j of prev.jobs || []) if (j.companyInfo) infoByCompany.set(Companies.companyKey(j), j.companyInfo);
+      for (const j of jobs) if (!j.companyInfo && infoByCompany.has(Companies.companyKey(j))) j.companyInfo = infoByCompany.get(Companies.companyKey(j));
+    }
+    const added = jobs.filter((j) => !prevById.has(jobKey(j))).length;
 
 
     // --- arricchimento opzionale con le pagine di dettaglio
     if (opts.enrich && !state.cancel && SITE.fetchDetails !== false) {
       let done = 0;
-      await runPool(jobs.filter((j) => j.url), async (job) => {
+      const todo = jobs.filter((j) => j.url && !j.description); // con «Aggiungi» quelli già arricchiti non si riscaricano
+      await runPool(todo, async (job) => {
         try {
           const d = parseDetail(await fetchDoc(job.url), [], job.url);
           job.contractType = d.contractType || job.contractType;
@@ -605,7 +639,7 @@
         } catch (e) {
           warnings.push(`Dettaglio ${job.id}: ${e.message}`);
         }
-        await setState({ status: 'running', text: `Dettagli ${++done}/${jobs.length}…`, done, total: jobs.length });
+        await setState({ status: 'running', text: `Dettagli ${++done}/${todo.length}…`, done, total: todo.length });
       }, opts.concurrency, opts._pause || SITE.pause);
     }
 
@@ -626,29 +660,47 @@
       }, opts.concurrency, opts._pause || SITE.pause);
     }
 
-    // --- matching con il profilo
+    // --- unione con i risultati salvati: i nuovi dati vincono, gli annunci non ritrovati restano
+    if (prev) {
+      const fresh = new Set(jobs.map(jobKey));
+      jobs = jobs.concat((prev.jobs || []).filter((j) => !fresh.has(jobKey(j))));
+    }
+
+    // --- matching con il profilo (anche gli annunci già salvati: il profilo può essere cambiato)
     jobs = jobs.map((j) => ({ ...j, match: Match.computeMatch(j, profile) }));
     jobs.sort((a, b) => (b.match.score ?? -1) - (a.match.score ?? -1));
 
+    // una riga per estrazione: con «Aggiungi» lo storico continua, altrimenti riparte
+    const run = {
+      pageUrl: href,
+      searchTitle: visibleText(document.querySelector('h1')) || document.title,
+      scrapedAt: new Date().toISOString(),
+      totalResults: totalResults,
+      pagesScraped: [firstPage, lastPage],
+      pagesFailed: failedPages.sort((x, y) => x - y),
+      cancelled: state.cancel,
+      read,
+      added
+    };
+    const searches = (prev ? previousSearches(prev) : []).concat(run).slice(-MAX_SEARCHES);
     const results = {
       jobs,
       companies: Companies.buildCompanies(jobs, location.hostname),
       meta: {
-        pageUrl: href,
+        ...run,
         siteId: SITE.id,
         siteLabel: SITE.label,
-        searchTitle: visibleText(document.querySelector('h1')) || document.title,
-        totalResults: totalResults,
-        pagesScraped: [firstPage, lastPage],
-        pagesFailed: failedPages.sort((x, y) => x - y),
-        scrapedAt: new Date().toISOString(),
-        cancelled: state.cancel,
+        merged: !!prev,
+        searches,
         warnings: Array.from(new Set(warnings))
       }
     };
-    await chrome.storage.local.set({ [Sites.resultsKey(SITE)]: results });
+    await chrome.storage.local.set({ [rKey]: results });
     if (opts.highlight) highlightCards(jobs);
-    await setState({ status: 'done', text: `${jobs.length} annunci, ${results.companies.length} aziende estratti.`, done: 1, total: 1 });
+    const text = prev
+      ? `${jobs.length} annunci in tutto (${added} nuovi su ${read} letti), ${results.companies.length} aziende.`
+      : `${jobs.length} annunci, ${results.companies.length} aziende estratti.`;
+    await setState({ status: 'done', text, done: 1, total: 1 });
     return results;
   }
 
@@ -715,10 +767,48 @@
     if (sc) sc.scrollTop = 0;
   }
 
+  /** Pagine (o clic su "mostra altri") massime: quelle del sito o, con «Senza limite di pagine», il tetto tecnico. */
+  const pageCap = (opts) => (opts.unlimited ? (Sites.UNLIMITED_PAGES || MAX_PAGES) : (SITE.maxPages || MAX_PAGES));
+  const capHint = (opts) => (opts.unlimited ? '' : ' Attiva «Senza limite di pagine» per andare oltre.');
+  const fmtN = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1000 → "1.000" (toLocaleString non separa le migliaia a 4 cifre)
+
+  /** Numero più alto tra i pulsanti/link numerati della paginazione ("1 2 3 … 40"), o null. */
+  function maxPageButton(root) {
+    const nav = queryFirst(root, SEL.results.pagination || []);
+    if (!nav) return null;
+    let max = 0;
+    for (const el of nav.querySelectorAll('button, a')) {
+      const t = clean(visibleText(el));
+      const n = /^\d{1,4}$/.test(t) ? t : ((el.getAttribute('aria-label') || '').match(/^(?:Pagina|Page)\s+(\d{1,4})$/i) || [])[1];
+      if (n) max = Math.max(max, parseInt(n, 10));
+    }
+    return max || null;
+  }
+
+  /** Risultati che il sito mostra davvero: LinkedIn ne pagina al massimo ~1000 (resultsCap) anche se ne dichiara di più. */
+  const shownResults = (n) => (n && SITE.resultsCap ? Math.min(n, SITE.resultsCap) : n || null);
+
+  /**
+   * Ultima pagina della ricerca, ricalcolata a ogni pagina della lettura guidata → { last, exact } | null.
+   *   1. "Pagina N di M" dichiarato dal sito → esatta
+   *   2. risultati mostrati / annunci per pagina (il massimo letto davvero, non un valore fisso)
+   *   3. numero più alto tra i pulsanti della paginazione (è solo un limite inferiore)
+   * Una stima non esatta che non supera la pagina corrente mentre "Avanti" c'è ancora è sbagliata → null (ignota).
+   */
+  function estimateLastPage(root, { page, totalResults, perPage }) {
+    const info = readPageInfo(root);
+    if (info) return { last: Math.max(info.total, page), exact: true };
+    const shown = shownResults(totalResults);
+    let last = shown && perPage ? Math.ceil(shown / perPage) : 0;
+    last = Math.max(last, maxPageButton(root) || 0);
+    if (!last || (last <= page && nextButton(root))) return null;
+    return { last: Math.max(last, page), exact: false };
+  }
+
   async function scrapeByDriving(opts, warnings, href, profile) {
     const byPage = new Map();
     const failedPages = [];
-    const maxPages = SITE.maxPages || MAX_PAGES;
+    const maxPages = pageCap(opts);
     const timing = { scroll: 400, wait: 10000, ...(opts._timing || {}) }; // _timing/_pause: solo per i test
     const pause = opts._pause || SITE.pause || [1500, 3500];
     const rootNow = () => rootOf(document);
@@ -732,35 +822,70 @@
     try { start = parseInt(new URL(href).searchParams.get('start'), 10) || 0; } catch (e) { /* noop */ }
     let page = info0 ? info0.current : Math.floor(start / (SITE.pageSize || 25)) + 1; // si parte dalla pagina aperta e si va solo avanti
     const firstPage = page;
-    const declaredLast = info0 ? info0.total : (totalResults ? Math.ceil(totalResults / (SITE.pageSize || 25)) : null);
-    const guessPages = declaredLast ? Math.min(declaredLast, firstPage + maxPages - 1) : null;
+    const lastAllowed = firstPage + maxPages - 1;
+    // ultima pagina stimata dal conteggio, solo per i siti con un numero fisso di annunci a pagina (Workday): serve a fermarsi
+    const countedLast = !info0 && SITE.pageSize && totalResults ? Math.ceil(totalResults / SITE.pageSize) : null;
+    const seen = new Set();
+    let perPage = SITE.pageSize || 25; // aggiornato con le card lette davvero
+    let est = estimateLastPage(root, { page, totalResults, perPage });
 
-    const progress = () => setState({ status: 'running', text: `Pagina ${page}${guessPages ? '/' + guessPages : ''}…`, done: page, total: guessPages || page + 1 });
+    /** "Pagina 5 di ~40 · 118 annunci su ~1.000…"; barra a percentuale solo se l'ultima pagina è nota o stimata. */
+    const progress = () => {
+      let text = `Pagina ${page}`, total = null;
+      if (est) {
+        const approx = est.exact ? '' : '~';
+        if (est.last > lastAllowed) {
+          total = lastAllowed;
+          text += ` di ${lastAllowed} (limite; la ricerca ne ha ${approx}${est.last})`;
+        } else {
+          total = est.last;
+          text += ` di ${approx}${est.last}`;
+        }
+      }
+      const shown = shownResults(totalResults);
+      text += ` · ${fmtN(seen.size)} annunci`;
+      if (shown) text += ` su ~${fmtN(shown)}${shown < totalResults ? ` (tetto di ${SITE.label})` : ''}`;
+      return setState({ status: 'running', text: text + '…', done: total ? page : 0, total });
+    };
     await progress();
 
+    let stop = 'end'; // 'end' | 'cap' | 'timeout' | 'cancel'
     for (;;) {
       await loadAllCards(root, timing);
       const found = parseResultCards(root, href, warnings);
-      if (found.length) byPage.set(page, found);
-      else { failedPages.push(page); warnings.push(`Pagina ${page}: nessun annuncio (lista non caricata o HTML cambiato).`); }
+      if (found.length) {
+        byPage.set(page, found);
+        found.forEach((j) => seen.add(j.id || j.url));
+        perPage = page === firstPage && !SITE.pageSize ? found.length : Math.max(perPage, found.length);
+      } else { failedPages.push(page); warnings.push(`Pagina ${page}: nessun annuncio (lista non caricata o HTML cambiato).`); }
 
-      if (state.cancel) break;
-      if (page - firstPage + 1 >= maxPages) { warnings.push(`Lette ${maxPages} pagine: mi fermo (limite di sicurezza per ${SITE.label}).`); break; }
+      if (state.cancel) { stop = 'cancel'; break; }
+      if (page >= lastAllowed) {
+        if (nextButton(root)) { stop = 'cap'; warnings.push(`Lette ${maxPages} pagine: mi fermo (limite di sicurezza per ${SITE.label}).${capHint(opts)}`); }
+        break;
+      }
       const info = readPageInfo(root);
       if (info && info.current >= info.total) break; // ultima pagina dichiarata dal sito
-      if (!info && SITE.pageSize && declaredLast && page >= declaredLast) break; // ultima pagina stimata dal conteggio
+      if (!info && countedLast && page >= countedLast) break; // ultima pagina stimata dal conteggio
       const btn = nextButton(root);
       if (!btn) break; // ultima pagina
       const before = firstCardId(root);
       btn.click();
       const changed = await waitFor(() => { root = rootNow(); const id = firstCardId(root); return id && id !== before; }, timing.wait);
       if (!changed) {
-        if (!state.cancel) { failedPages.push(page + 1); warnings.push(`Pagina ${page + 1}: la lista non è cambiata dopo "Avanti" (timeout).`); }
+        if (state.cancel) stop = 'cancel';
+        else { stop = 'timeout'; failedPages.push(page + 1); warnings.push(`Pagina ${page + 1}: la lista non è cambiata dopo "Avanti" (timeout).`); }
         break;
       }
       page++;
+      est = estimateLastPage(root, { page, totalResults, perPage });
       await progress();
       await jitter(pause[0], pause[1]);
+    }
+    if (stop === 'end' && SITE.resultsCap && totalResults > SITE.resultsCap) {
+      warnings.push(`La ricerca dichiara ${fmtN(totalResults)} risultati, ma ${SITE.label} ne mostra al massimo ~${fmtN(SITE.resultsCap)}: ` +
+        'per leggerli tutti restringi i filtri (data di pubblicazione, località, livello di esperienza) ed estrai una parte alla volta ' +
+        'con «Aggiungi ai risultati esistenti» attivo.');
     }
     return finishScrape({ byPage, failedPages, totalResults, opts, warnings, href, profile });
   }
@@ -773,7 +898,7 @@
   async function scrapeByLoadMore(opts, warnings, href, profile) {
     const byPage = new Map();
     const failedPages = [];
-    const maxClicks = SITE.maxPages || MAX_PAGES;
+    const maxClicks = pageCap(opts);
     const timing = { wait: 10000, ...(opts._timing || {}) }; // _timing/_pause: solo per i test
     const pause = opts._pause || SITE.pause || [1500, 3500];
     const root = rootOf(document);
@@ -790,7 +915,7 @@
     while (!state.cancel) {
       const btn = moreButton();
       if (!btn) break; // lista completa
-      if (clicks >= maxClicks) { warnings.push(`Premuto "mostra altri" ${maxClicks} volte: mi fermo (limite di sicurezza per ${SITE.label}).`); break; }
+      if (clicks >= maxClicks) { warnings.push(`Premuto "mostra altri" ${maxClicks} volte: mi fermo (limite di sicurezza per ${SITE.label}).${capHint(opts)}`); break; }
       const before = count();
       if (btn.scrollIntoView) btn.scrollIntoView({ block: 'center' });
       btn.click();
@@ -894,7 +1019,7 @@
 
   const api = {
     clean, visibleText, queryFirst, detectPageType, parseResultCards, getPagination, sanePageTotal, buildPageUrl,
-    pageSequence, runPool, nextButton, readPageInfo, useSite, activeSite: () => SITE, parseDetail, parseCompany, extractCompanyPassport, companyIdFromUrl, findJobPosting, extractCardSalary, isSupportedHost
+    pageSequence, runPool, nextButton, readPageInfo, maxPageButton, estimateLastPage, useSite, activeSite: () => SITE, parseDetail, parseCompany, extractCompanyPassport, companyIdFromUrl, findJobPosting, extractCardSalary, isSupportedHost
   };
   root.SSContent = api;
   if (typeof module !== 'undefined') module.exports = api;

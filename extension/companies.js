@@ -51,6 +51,12 @@
     DE: 'Germania', AT: 'Austria', CH: 'Svizzera', IT: 'Italia', NL: 'Paesi Bassi', BE: 'Belgio', FR: 'Francia',
     LU: 'Lussemburgo', ES: 'Spagna', PT: 'Portogallo', GB: 'Regno Unito', UK: 'Regno Unito', IE: 'Irlanda',
     PL: 'Polonia', CZ: 'Repubblica Ceca', DK: 'Danimarca', SE: 'Svezia', NO: 'Norvegia', FI: 'Finlandia',
+    IS: 'Islanda', EE: 'Estonia', LV: 'Lettonia', LT: 'Lituania', SK: 'Slovacchia', HU: 'Ungheria', SI: 'Slovenia',
+    HR: 'Croazia', RO: 'Romania', BG: 'Bulgaria', GR: 'Grecia', CY: 'Cipro', MT: 'Malta', LI: 'Liechtenstein',
+    AD: 'Andorra', SM: 'San Marino', MC: 'Monaco', VA: 'Città del Vaticano', RS: 'Serbia', BA: 'Bosnia ed Erzegovina',
+    ME: 'Montenegro', MK: 'Macedonia del Nord', AL: 'Albania', XK: 'Kosovo', MD: 'Moldavia', UA: 'Ucraina',
+    BY: 'Bielorussia', TR: 'Turchia', RU: 'Russia', GI: 'Gibilterra', JE: 'Jersey', GG: 'Guernsey', IM: 'Isola di Man',
+    FO: 'Isole Fær Øer',
     US: 'Stati Uniti', CA: 'Canada', IN: 'India'
   };
 

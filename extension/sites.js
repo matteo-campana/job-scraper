@@ -21,6 +21,8 @@
  *   findCard(doc, id)       card di un annuncio nella pagina (per i badge)
  *   cleanTitle, canonicalUrl, splitLocation, countryFromLocation, isPlaceholder
  *   maxConcurrency, pause, maxPages, note
+ *   resultsCap              risultati massimi che il sito mostra per ricerca (LinkedIn ~1000), oltre non pagina più
+ *   unlimitedWarn           avvisi in più del popup per l'opzione «Senza limite di pagine» (siti con maxPages)
  */
 (function (root) {
   const BASE = root.SS_SELECTORS || require('./selectors.js');
@@ -470,6 +472,12 @@
       maxConcurrency: 50,
       pause: [1500, 3500],
       maxPages: 40, // LinkedIn mostra al massimo ~1000 risultati
+      resultsCap: 1000,
+      unlimitedWarn: [
+        'Rischio per l\'account: più pagine significa più attività automatica, e LinkedIn può limitare temporaneamente il tuo profilo.',
+        'LinkedIn mostra comunque al massimo circa 1000 risultati per ricerca: oltre, il pulsante «Avanti» sparisce e l\'estrazione si ferma.',
+        'Per ricerche più grandi restringi i filtri (data di pubblicazione, località, livello di esperienza) ed estrai una parte alla volta, con «Aggiungi ai risultati esistenti» attivo: le parti si sommano senza doppioni.'
+      ],
       note: 'LinkedIn: lettura guidata (scorre la lista e clicca "Avanti"). Tieni la scheda aperta sulla ricerca; ci vogliono alcuni secondi a pagina.',
       detectPageType(doc, ctx) {
         if (/\/jobs\/view\//.test(String(ctx.url || ''))) return 'detail';
@@ -559,6 +567,7 @@
       maxConcurrency: 50,
       pause: [1500, 3500],
       maxPages: 40, // clic massimi su "Mostra più annunci"
+      unlimitedWarn: ['Indeed può rispondere con captcha o blocchi temporanei se premi «Mostra più annunci» troppe volte di seguito.'],
       note: 'Indeed: lettura guidata (preme "Mostra più annunci" finché ce ne sono). Tieni la scheda aperta sulla ricerca; ci vuole qualche secondo per clic.',
       detectPageType(doc, ctx) {
         if (/\/viewjob\b/.test(String(ctx.url || ''))) return 'detail';
@@ -731,7 +740,10 @@
     return true;
   }
 
-  const api = { SITES, DEFAULT, LEGACY_KEYS, mergeSelectors, forHost, forUrl, byId, resultsKey, stateKey, allCacheKeys, hostList, migrateFlatKeys, extractReduxState, extractInlineObject };
+  /** Tetto tecnico di pagine (o clic su «mostra altri») con l'opzione «Senza limite di pagine». */
+  const UNLIMITED_PAGES = 200;
+
+  const api = { SITES, DEFAULT, LEGACY_KEYS, UNLIMITED_PAGES, mergeSelectors, forHost, forUrl, byId, resultsKey, stateKey, allCacheKeys, hostList, migrateFlatKeys, extractReduxState, extractInlineObject };
   root.SSSites = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

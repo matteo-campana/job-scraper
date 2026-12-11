@@ -26,6 +26,10 @@
   --src-stepstone: var(--primary);
   --src-totaljobs: var(--green);
   --src-linkedin: var(--purple);
+  --src-indeed: #e37400;
+  --src-workday-leonardo: #12858f;
+
+  --city: #174ea6;
 }
 
 * { box-sizing: border-box; }
@@ -97,6 +101,22 @@ body {
 .lg-dot.src-stepstone { background: var(--src-stepstone); }
 .lg-dot.src-totaljobs { background: var(--src-totaljobs); }
 .lg-dot.src-linkedin { background: var(--src-linkedin); }
+.lg-dot.src-indeed { background: var(--src-indeed); }
+.lg-dot.src-workday-leonardo { background: var(--src-workday-leonardo); }
+.lg-city {
+  display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 4px; border-radius: 11px;
+  background: var(--city); color: #fff; font-size: 10px; font-weight: 700; box-shadow: 0 0 0 2px #fff, 0 0 0 3px var(--outline-strong);
+}
+
+/* ---------- bolle delle città (zoom < CITY_ZOOM in map.js) ---------- */
+.city-bubble {
+  display: grid; place-items: center; border-radius: 50%; cursor: pointer;
+  background: color-mix(in srgb, var(--city) 88%, transparent); color: #fff;
+  border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(23, 78, 166, .35), var(--elev1);
+  font: 700 12px/1 Roboto, "Google Sans", system-ui, sans-serif; font-variant-numeric: tabular-nums;
+}
+.city-bubble.approx { background: color-mix(in srgb, var(--outline-strong) 90%, transparent); border-style: dashed; }
+.city-bubble:hover, .city-bubble:focus-visible { background: var(--on-surface); }
 
 /* ---------- Leaflet ---------- */
 .leaflet-popup-content-wrapper { border-radius: 12px; box-shadow: var(--elev2); padding: 0; }
@@ -114,16 +134,24 @@ body {
 .leaflet-tooltip.tip::before { display: none; }
 
 /* ---------- tooltip e scheda (costruiti in map.js) ---------- */
-.tipbox { max-width: 240px; white-space: normal; padding: 10px 12px; font-size: 12px; line-height: 1.4; }
+.tipbox { min-width: 180px; max-width: 260px; white-space: normal; padding: 10px 12px; font-size: 12px; line-height: 1.4; }
 .tipbox .tn { font-weight: 600; font-size: 14px; line-height: 1.25; }
 .tipbox .sub { color: var(--on-variant); }
 .tipbox .hits { margin-top: 4px; font-weight: 600; color: var(--primary); }
+.tipbox .city { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--outline); font-weight: 500; color: var(--city); }
+.tipbox .top { list-style: none; margin: 6px 0 2px; padding: 0; }
+.tipbox .top li { display: flex; justify-content: space-between; gap: 12px; padding: 1px 0; }
+.tipbox .top li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tipbox .top li b { font-variant-numeric: tabular-nums; color: var(--on-variant); }
+.tipbox .hint { margin-top: 4px; font-size: 11px; }
+.tipbox .approx { font-style: italic; }
 
 .card { width: 280px; box-sizing: border-box; padding: 16px 32px 16px 16px; max-height: 360px; overflow-y: auto; font-size: 13px; line-height: 1.4; }
 .card .k { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--primary); margin-bottom: 6px; }
 .card .n { font-weight: 600; font-size: 17px; line-height: 1.2; }
 .card .m { color: var(--on-variant); font-size: 12px; margin-top: 2px; }
 .card .m.approx { font-style: italic; margin-top: 6px; }
+.card .m.city { color: var(--city); font-weight: 500; }
 .card .jobs { margin-top: 10px; border-top: 1px solid var(--outline); }
 .card .job { padding: 6px 0; border-bottom: 1px solid var(--outline); font-size: 12px; }
 .card .more { margin-top: 6px; color: var(--on-variant); font-size: 12px; }

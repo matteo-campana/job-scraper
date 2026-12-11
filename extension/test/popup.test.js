@@ -332,6 +332,93 @@ const rows = (doc, id = 'table') => doc.querySelector(`#${id} tbody`).rows;
     assert.equal(ss.doc.getElementById('concurrency').value, '7');
   });
 
+  await test('«Senza limite di pagine»: solo sui siti a lettura guidata, avviso quando attivo, inviato e ricordato', async () => {
+    const ss = await openPopup(BOTH(), { activeSite: 'stepstone' });
+    assert.equal(ss.doc.getElementById('unlimitedRow').hidden, true, 'StepStone legge già tutte le pagine');
+    assert.equal(ss.doc.getElementById('unlimitedWarn').hidden, true);
+
+    const li = await openPopup(BOTH(), { activeSite: 'linkedin' });
+    const d = li.doc;
+    assert.equal(d.getElementById('unlimitedRow').hidden, false);
+    assert.equal(d.getElementById('unlimitedSub').textContent, 'Normalmente si ferma a 40 pagine (~1.000 annunci)');
+    assert.equal(d.getElementById('unlimitedWarn').hidden, true, 'avviso nascosto finché lo switch è spento');
+    const sw = d.getElementById('unlimited');
+    sw.checked = true;
+    sw.dispatchEvent(new li.w.Event('change'));
+    assert.equal(d.getElementById('unlimitedWarn').hidden, false);
+    const warn = d.getElementById('unlimitedList').textContent;
+    assert.match(warn, /account/);
+    assert.match(warn, /1000 risultati/);
+    assert.match(warn, /restringi i filtri/);
+    assert.match(warn, /Aggiungi ai risultati esistenti/);
+    assert.match(warn, /secondi a pagina/);
+    assert.match(warn, /tetto tecnico di 200 pagine/);
+    d.getElementById('btnScrape').click();
+    await tick();
+    assert.equal(li.sent.find((m) => m.type === 'START_SCRAPE').options.unlimited, true);
+    assert.equal(li.store.options.unlimited, true);
+
+    const again = await openPopup(li.store, { activeSite: 'linkedin' });
+    assert.equal(again.doc.getElementById('unlimited').checked, true, 'opzione ricordata');
+    assert.equal(again.doc.getElementById('unlimitedWarn').hidden, false, 'e avviso visibile alla riapertura');
+
+    const ind = await openPopup(li.store, { activeSite: 'indeed' });
+    assert.equal(ind.doc.getElementById('unlimitedSub').textContent, 'Normalmente si ferma a 40 clic su «Mostra più annunci»');
+    assert.match(ind.doc.getElementById('unlimitedList').textContent, /captcha/);
+    assert.doesNotMatch(ind.doc.getElementById('unlimitedList').textContent, /LinkedIn/);
+  });
+
+  await test('«Aggiungi ai risultati esistenti»: sottotitolo col numero di annunci salvati, opzione inviata e ricordata', async () => {
+    const p = await openPopup(BOTH(), { activeSite: 'stepstone' });
+    const d = p.doc;
+    const sw = d.getElementById('append');
+    assert.equal(sw.checked, false);
+    assert.match(d.getElementById('appendSub').textContent, /invece di sostituirla/);
+    sw.checked = true;
+    sw.dispatchEvent(new p.w.Event('change'));
+    assert.equal(d.getElementById('appendSub').textContent, 'Si aggiunge ai 2 annunci già salvati per StepStone; i doppioni si contano una volta');
+    d.getElementById('btnScrape').click();
+    await tick();
+    assert.equal(p.sent.find((m) => m.type === 'START_SCRAPE').options.append, true);
+    assert.equal(p.store.options.append, true);
+
+    const again = await openPopup({ ...p.store, 'results:stepstone': undefined }, { activeSite: 'stepstone' });
+    assert.equal(again.doc.getElementById('append').checked, true, 'opzione ricordata');
+    assert.equal(again.doc.getElementById('appendSub').textContent, 'Nessun risultato salvato per StepStone: la prima estrazione parte da zero');
+  });
+
+  await test('risultati uniti: riepilogo con le estrazioni e foglio "Estrazioni" nell\'XLSX', async () => {
+    const r = SS_RESULTS();
+    const run = (t, read, added) => ({ pageUrl: 'https://www.stepstone.de/jobs/' + t, searchTitle: t, scrapedAt: '2026-12-0' + read + 'T10:00:00.000Z', totalResults: 40, pagesScraped: [1, 2], pagesFailed: [], cancelled: false, read, added });
+    Object.assign(r.meta, { merged: true, read: 2, added: 1, searches: [run('azure', 1, 1), run('terraform', 2, 1)] });
+    const p = await openPopup({ ...BOTH(), 'results:stepstone': r }, { activeSite: 'stepstone' });
+    assert.equal(p.doc.getElementById('summary').textContent, '2 annunci da 2 estrazioni (ultima: 1 nuovi su 2 letti, pagine 1–1 di ~2 risultati totali)');
+    let sheets = null;
+    const orig = p.w.SSXlsx.buildXlsx;
+    p.w.SSXlsx.buildXlsx = (sh) => { sheets = sh; return orig(sh); };
+    p.doc.getElementById('btnXlsx').click();
+    assert.deepEqual(Array.from(sheets, (x) => x.name), ['Aziende', 'Annunci', 'Estrazioni']); // Array.from: array della finestra jsdom → array di Node
+    assert.equal(sheets[2].rows[1].searchTitle, 'terraform');
+    assert.equal(sheets[2].rows[1].date, '2026-12-02 10:00');
+    assert.equal(sheets[2].rows[1].pages, '1–2');
+
+    const single = await openPopup(BOTH(), { activeSite: 'stepstone' });
+    let names = null;
+    const o2 = single.w.SSXlsx.buildXlsx;
+    single.w.SSXlsx.buildXlsx = (sh) => { names = Array.from(sh, (x) => x.name); return o2(sh); };
+    single.doc.getElementById('btnXlsx').click();
+    assert.deepEqual(names, ['Aziende', 'Annunci'], 'una sola estrazione: niente foglio in più');
+  });
+
+  await test('totale pagine ignoto: barra di avanzamento indeterminata', async () => {
+    const p = await openPopup(BOTH(), { activeSite: 'linkedin' });
+    await p.set({ 'scrapeState:linkedin': { status: 'running', text: 'Pagina 1 di ~3…', done: 1, total: 3, updatedAt: Date.now() } });
+    assert.equal(p.doc.getElementById('progress').getAttribute('value'), '1');
+    await p.set({ 'scrapeState:linkedin': { status: 'running', text: 'Pagina 4 · 75 annunci…', done: 0, total: null, updatedAt: Date.now() } });
+    assert.equal(p.doc.getElementById('progress').hasAttribute('value'), false);
+    assert.equal(p.doc.getElementById('progress').hidden, false);
+  });
+
   await test('errore NOT_RESULTS_PAGE: indica come aprire una ricerca su LinkedIn', async () => {
     const { doc } = await openPopup(BOTH(), { activeSite: 'linkedin', replies: { START_SCRAPE: { ok: false, error: 'NOT_RESULTS_PAGE' } } });
     doc.getElementById('btnScrape').click();

@@ -92,11 +92,17 @@ const totaljobsJobs = [
 const LI = 'www.linkedin.com';
 const L = {
   navigli: ['Navigli Tech S.r.l.', 'Milano', '', 'Software', 'IT'],
-  tevere: ['Tevere Cloud S.p.A.', 'Roma', '', 'Servizi IT', 'IT']
+  tevere: ['Tevere Cloud S.p.A.', 'Roma', '', 'Servizi IT', 'IT'],
+  // dopo "Tevere" in ordine alfabetico: Tevere resta il primo punto, esattamente sulla città (vedi mappa-scheda.png)
+  urbe: ['Urbe Data S.r.l.', 'Roma', '', 'Consulenza IT', 'IT'],
+  appia: ['Via Appia Software S.p.A.', 'Roma', '', 'Software', 'IT']
 };
 const linkedinJobs = [
   job(LI, L.navigli, 'Platform Engineer', 73, { location: 'Milano, Lombardia, Italia', remote: 'Ibrido' }),
   job(LI, L.tevere, 'Cloud Engineer Azure', 58, { location: 'Roma, Lazio, Italia', remote: 'Da remoto' }),
+  job(LI, L.urbe, 'DevOps Engineer', 64, { location: 'Roma, Lazio, Italia', remote: 'Ibrido' }),
+  job(LI, L.urbe, 'Site Reliability Engineer', 55, { location: 'Roma, Lazio, Italia', remote: 'Ibrido' }),
+  job(LI, L.appia, 'Cloud Architect', 71, { location: 'Roma, Lazio, Italia', remote: 'In sede' }),
   job(LI, C.isar, 'Platform Engineer', 68, { location: 'München, Bayern, Deutschland' })
 ];
 for (const j of linkedinJobs) { j.companyUrl = `https://www.linkedin.com/company/${j.company.toLowerCase().replace(/[^a-z0-9]+/g, '-')}/`; j.companyInfo.address = ''; }
@@ -220,10 +226,10 @@ const settle = (page, ms = 400) => page.waitForTimeout(ms);
     await settle(page, 300);
     await shot(page, 'mappa.png');
 
-    // scheda di Tevere Cloud (Roma): clic sul marker
+    // scheda di Tevere Cloud (Roma): a zoom città (≥ 11) le bolle diventano punti; clic sul marker
     const pt = await page.evaluate((ll) => {
       const m = window.__map;
-      m.setView(ll, 7, { animate: false });
+      m.setView(ll, 12, { animate: false });
       return m.latLngToContainerPoint(ll);
     }, ROMA);
     await settle(page, 300);
