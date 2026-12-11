@@ -17,3 +17,7 @@ example/**/*
 
 # Pacchetti di release (zip/crx) generati in locale
 dist/
+*.crx
+
+# Chiave privata di firma dell'estensione: chi la possiede può pubblicare aggiornamenti con lo stesso ID
+*.pem
