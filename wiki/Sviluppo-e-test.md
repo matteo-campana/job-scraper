@@ -105,7 +105,11 @@ Dopo una modifica all'interfaccia rigenera le immagini e controllale prima del c
 
 ## Pubblicare questa wiki
 
-Le pagine sono versionate in `wiki/` e si modificano con una pull request come il resto del codice. Per pubblicarle sulla wiki di GitHub (dopo aver creato la prima pagina dall'interfaccia web, che inizializza il repository `.wiki.git`):
+Le pagine sono versionate in `wiki/` e si modificano con una pull request come il resto del codice. **La pubblicazione è automatica**: a ogni push su `main` che tocca `wiki/`, il workflow `.github/workflows/wiki.yml` copia le pagine sulla wiki di GitHub. Si può anche lanciare a mano dalla scheda *Actions* → *Pubblica la wiki* → *Run workflow*.
+
+Non modificare le pagine dall'interfaccia web della wiki: la pubblicazione successiva le sovrascrive.
+
+Lo stesso script si può usare in locale, con le proprie credenziali GitHub:
 
 ```bash
 docs/tools/publish-wiki.sh            # clona la wiki, copia wiki/*.md, fa commit e push

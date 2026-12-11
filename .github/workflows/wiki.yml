@@ -1,0 +1,36 @@
+# Pubblica le pagine di wiki/ sulla wiki GitHub del repository a ogni push su main che le modifica.
+# Usa lo stesso script dell'uso manuale (docs/tools/publish-wiki.sh); il token del workflow può
+# scrivere sulla wiki grazie al permesso contents: write.
+name: Pubblica la wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'wiki/**'
+      - 'docs/tools/publish-wiki.sh'
+      - '.github/workflows/wiki.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Identità git
+        run: |
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      - name: Pubblica wiki/
+        env:
+          WIKI_URL: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.wiki.git
+        run: docs/tools/publish-wiki.sh "Aggiorna la wiki da ${GITHUB_SHA::7}"
