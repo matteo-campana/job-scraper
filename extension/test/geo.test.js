@@ -216,6 +216,31 @@ test('Svizzera, Austria e Portogallo: nomi italiani, francesi, tedeschi e ingles
   for (const k of ['Österreich', 'Suisse', 'Portugal']) assert.equal(G.locate('Dorf', k, TABLE).approx, true, k);
 });
 
+test('Irlanda, Danimarca e Svezia: ø, æ, å e nomi italiani/inglesi', () => {
+  const same = (a, b) => {
+    const pa = G.locate(a, '', TABLE), pb = G.locate(b, '', TABLE);
+    assert.ok(pa && pb && !pa.approx && !pb.approx, `${a} / ${b} non trovate`);
+    assert.deepEqual([pa.lat, pa.lon], [pb.lat, pb.lon], `${a} ≠ ${b}`);
+  };
+  same('Dublino', 'Dublin, County Dublin, Ireland');
+  same('Baile Átha Cliath', 'Dublin');
+  same('Dún Laoghaire', 'Dun Laoghaire');
+  same('København', 'Copenaghen');
+  same('Greater Copenhagen', 'Copenhagen');
+  same('Århus', 'Aarhus');
+  same('Ålborg', 'Aalborg');
+  same('Næstved', 'Naestved');
+  same('Helsingør', 'Elsinore');
+  same('Lyngby', 'Kongens Lyngby');
+  same('Stoccolma', 'Greater Stockholm Metropolitan Area');
+  same('Göteborg', 'Gothenburg');
+  same('Malmö', 'Malmoe');
+  same('Linköping', 'Linkoping');
+  assert.equal(G.normKey('Bagsværd'), 'bagsvaerd');
+  assert.equal(G.locate('Umeå', '', TABLE).approx, false);
+  for (const k of ['Éire', 'Danmark', 'Dänemark', 'Sverige', 'Suède']) assert.equal(G.locate('Byn', k, TABLE).approx, true, k);
+});
+
 test('cities.json: chiavi già normalizzate e coordinate valide', () => {
   for (const group of ['cities', 'countries']) {
     for (const [k, p] of Object.entries(TABLE[group])) {

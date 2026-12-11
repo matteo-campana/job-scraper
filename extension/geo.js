@@ -13,7 +13,8 @@
   /** Chiave di ricerca: minuscolo, senza diacritici ("München" → "munchen"), spazi compressi. */
   function normKey(s) {
     return String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
-      .replace(/ß/g, 'ss').replace(/ł/g, 'l').replace(/\s+/g, ' ').trim(); // "Łódź" → "lodz" (ł non si scompone)
+      .replace(/ß/g, 'ss').replace(/ł/g, 'l').replace(/ø/g, 'o').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
+      .replace(/\s+/g, ' ').trim(); // "Łódź" → "lodz", "København" → "kobenhavn", "Næstved" → "naestved": ł, ø, æ non si scompongono
   }
 
   // ================================================================
@@ -66,7 +67,15 @@
     salisburgo: 'salzburg', vienne: 'wien', 'klagenfurt am worthersee': 'klagenfurt', 'st. polten': 'sankt polten',
     'st polten': 'sankt polten', krems: 'krems an der donau', 'wiener neudorf bei wien': 'wiener neudorf',
     // Portogallo
-    lisbona: 'lisboa', lisbon: 'lisboa', lisbonne: 'lisboa', oporto: 'porto', gaia: 'vila nova de gaia'
+    lisbona: 'lisboa', lisbon: 'lisboa', lisbonne: 'lisboa', oporto: 'porto', gaia: 'vila nova de gaia',
+    // Irlanda
+    dublino: 'dublin', 'baile atha cliath': 'dublin', 'county dublin': 'dublin', 'contea di dublino': 'dublin', corcaigh: 'cork',
+    'county cork': 'cork', 'contea di cork': 'cork', luimneach: 'limerick', gaillimh: 'galway',
+    // Danimarca
+    arhus: 'aarhus', alborg: 'aalborg', lyngby: 'kongens lyngby', 'lyngby-taarbaek': 'kongens lyngby', elsinore: 'helsingor',
+    elsinor: 'helsingor', 'greater copenhagen': 'copenaghen',
+    // Svezia
+    stoccolma: 'stockholm', gothenburg: 'goteborg', gotheborg: 'goteborg', gotenburg: 'goteborg', malmoe: 'malmo', upsala: 'uppsala'
   };
 
   /** Varianti da provare, dalla più precisa: "Garching bei München" → anche "garching"; "Alba (Cuneo)" → "alba"; "Area metropolitana di Londra" → "londra". */
