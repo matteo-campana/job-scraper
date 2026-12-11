@@ -651,7 +651,7 @@ const sduiDrivingTests = async () => {
     assert.equal(first.text, 'Pagina 1 di ~40 · 0 annunci su ~1.000 (tetto di LinkedIn)…');
     const w = b.store['results:linkedin'].meta.warnings.join(' ');
     assert.match(w, /dichiara 12\.345 risultati, ma LinkedIn ne mostra al massimo ~1\.000/);
-    assert.match(w, /restringi i filtri/);
+    assert.match(w, /restringi i filtri.*Aggiungi ai risultati esistenti/);
   });
 
   await test('Content.maxPageButton: legge i numeri dei pulsanti, ignora "…" e i pulsanti senza numero', () => {
@@ -659,6 +659,96 @@ const sduiDrivingTests = async () => {
       <button aria-label="Pagina 40"><span>40</span></button><button>Avanti</button></div>`, { url: SDUI_URL }).window.document;
     Content.useSite(Sites.byId('linkedin'));
     assert.equal(Content.maxPageButton(d), 40);
+  });
+
+  // --- «Aggiungi ai risultati esistenti»
+  const savedResults = (jobs, meta = {}) => ({
+    jobs, companies: [],
+    meta: { pageUrl: SDUI_URL, siteId: 'linkedin', siteLabel: 'LinkedIn', searchTitle: 'Ricerca vecchia', totalResults: 2,
+      pagesScraped: [1, 1], pagesFailed: [], warnings: ['avviso vecchio'], scrapedAt: '2026-12-01T10:00:00.000Z', ...meta }
+  });
+  const oldJob = (id, extra = {}) => ({ id, title: 'Vecchio ' + id, company: 'Acme Spa', location: 'Roma', url: `https://www.linkedin.com/jobs/view/${id}/`, match: { score: 1, matchedSkills: [], missingSkills: [] }, ...extra });
+
+  await test('«Aggiungi ai risultati esistenti»: unione senza doppioni, dati già letti conservati, storico delle estrazioni', async () => {
+    const b = bootSdui({ sizes: [4] });
+    const dup = sduiId(1, 0);
+    b.store['results:linkedin'] = savedResults([
+      oldJob(dup, { description: 'Descrizione già letta', contractType: 'Tempo pieno' }),
+      oldJob('999')
+    ]);
+    b.send({ type: 'SCRAPE', options: { ...OPTS, append: true } });
+    const st = await b.finished();
+    assert.equal(st.status, 'done', st.text);
+    assert.equal(st.text, '5 annunci in tutto (3 nuovi su 4 letti), 3 aziende.');
+    const r = b.store['results:linkedin'];
+    assert.equal(r.jobs.length, 5);
+    assert.equal(new Set(r.jobs.map((j) => j.id)).size, 5);
+    const d = r.jobs.find((j) => j.id === dup);
+    assert.equal(d.title, `Cloud Engineer ${dup}`, 'i dati nuovi vincono');
+    assert.equal(d.description, 'Descrizione già letta', 'ma quelli già letti restano');
+    assert.equal(d.contractType, 'Tempo pieno');
+    assert.ok(r.jobs.find((j) => j.id === '999'), 'annuncio non ritrovato: resta');
+    assert.ok(r.jobs.every((j) => j.match.score != null && j.match.score !== 1 || j.id === '999'), 'tutti ricalcolati col profilo');
+    assert.equal(r.meta.merged, true);
+    assert.equal(r.meta.read, 4);
+    assert.equal(r.meta.added, 3);
+    assert.equal(r.meta.searches.length, 2, 'risultati di una versione precedente = una estrazione');
+    assert.equal(r.meta.searches[0].searchTitle, 'Ricerca vecchia');
+    assert.equal(r.meta.searches[0].added, 2);
+    assert.equal(r.meta.searches[1].added, 3);
+    assert.deepEqual(r.meta.warnings, [], 'avvisi della sola ultima estrazione');
+    assert.deepEqual(r.companies.map((c) => c.name).sort(), ['Acme Spa', 'ENGIE Romania', 'ThunderSoft']);
+
+    // seconda unione: lo storico continua
+    const again = bootSdui({ sizes: [4] });
+    again.store['results:linkedin'] = r;
+    again.send({ type: 'SCRAPE', options: { ...OPTS, append: true } });
+    await again.finished();
+    const r2 = again.store['results:linkedin'];
+    assert.equal(r2.jobs.length, 5);
+    assert.equal(r2.meta.added, 0);
+    assert.equal(r2.meta.searches.length, 3);
+  });
+
+  await test('senza «Aggiungi» i risultati salvati vengono sostituiti', async () => {
+    const b = bootSdui({ sizes: [4] });
+    b.store['results:linkedin'] = savedResults([oldJob('999')]);
+    b.send({ type: 'SCRAPE', options: OPTS });
+    const st = await b.finished();
+    assert.equal(st.text, '4 annunci, 2 aziende estratti.');
+    const r = b.store['results:linkedin'];
+    assert.equal(r.jobs.length, 4);
+    assert.equal(r.meta.merged, false);
+    assert.equal(r.meta.searches.length, 1);
+    assert.equal(r.meta.added, 4);
+  });
+
+  const known = () => savedResults([
+    oldJob(sduiId(1, 0), { company: 'ThunderSoft', description: 'già letta', companyInfo: { name: 'ThunderSoft', city: 'Bucarest', country: 'Romania' } }),
+    oldJob('999', { company: 'ENGIE Romania', companyInfo: { name: 'ENGIE Romania', city: 'Cluj', country: 'Romania' } })
+  ]);
+
+  await test('«Aggiungi» + dettagli: si scaricano solo gli annunci non ancora arricchiti', async () => {
+    const detail = '<html><head><title>X | LinkedIn</title></head><body><main><p>X</p></main></body></html>';
+    const b = bootSdui({ sizes: [4], enrichHtml: detail });
+    b.store['results:linkedin'] = known();
+    b.send({ type: 'SCRAPE', options: { ...OPTS, append: true, enrich: true } });
+    const st = await b.finished();
+    assert.equal(st.status, 'done', st.text);
+    assert.equal(b.fetched.length, 3, 'dettagli solo dei 3 annunci nuovi');
+    assert.ok(!b.fetched.some((u) => u.includes(sduiId(1, 0))));
+  });
+
+  await test('«Aggiungi» + dati aziende: le aziende già note non si riscaricano', async () => {
+    const b = bootSdui({ sizes: [4] });
+    b.store['results:linkedin'] = known();
+    b.send({ type: 'SCRAPE', options: { ...OPTS, append: true, companyDetails: true } });
+    const st = await b.finished();
+    assert.equal(st.status, 'done', st.text);
+    assert.equal(b.fetched.length, 0, 'ThunderSoft ed ENGIE erano già note');
+    const r = b.store['results:linkedin'];
+    assert.ok(r.jobs.filter((j) => j.company === 'ThunderSoft').every((j) => j.companyInfo.city === 'Bucarest'));
+    assert.ok(r.jobs.filter((j) => j.company === 'ENGIE Romania').every((j) => j.companyInfo.city === 'Cluj'));
   });
 
   await test('SDUI guidata: start=25 → si parte dalla pagina 2', async () => {

@@ -476,7 +476,7 @@
       unlimitedWarn: [
         'Rischio per l\'account: più pagine significa più attività automatica, e LinkedIn può limitare temporaneamente il tuo profilo.',
         'LinkedIn mostra comunque al massimo circa 1000 risultati per ricerca: oltre, il pulsante «Avanti» sparisce e l\'estrazione si ferma.',
-        'Per ricerche più grandi restringi i filtri (data di pubblicazione, località, livello di esperienza) ed estrai una parte alla volta.'
+        'Per ricerche più grandi restringi i filtri (data di pubblicazione, località, livello di esperienza) ed estrai una parte alla volta, con «Aggiungi ai risultati esistenti» attivo: le parti si sommano senza doppioni.'
       ],
       note: 'LinkedIn: lettura guidata (scorre la lista e clicca "Avanti"). Tieni la scheda aperta sulla ricerca; ci vogliono alcuni secondi a pagina.',
       detectPageType(doc, ctx) {

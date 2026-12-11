@@ -114,7 +114,8 @@
       companyDetails: $('companyDetails').checked,
       highlight: $('highlight').checked,
       // conta solo sui siti a lettura guidata con un tetto di pagine (content.js); altrove è ignorata
-      unlimited: $('unlimited').checked
+      unlimited: $('unlimited').checked,
+      append: $('append').checked
     };
   }
 
@@ -145,6 +146,17 @@
     }
   }
   $('unlimited').addEventListener('change', applyUnlimited);
+
+  /** Sottotitolo di «Aggiungi ai risultati esistenti»: a cosa si aggiunge (risultati salvati del sito mostrato). */
+  function applyAppend() {
+    const n = (results && results.jobs && results.jobs.length) || 0;
+    const site = resultSite().label;
+    $('appendSub').textContent = !$('append').checked
+      ? `Unisce l'estrazione a quella salvata invece di sostituirla`
+      : n ? `Si aggiunge ${n === 1 ? "all'annuncio già salvato" : `ai ${n} annunci già salvati`} per ${site}; i doppioni si contano una volta`
+        : `Nessun risultato salvato per ${site}: la prima estrazione parte da zero`;
+  }
+  $('append').addEventListener('change', applyAppend);
 
   $('btnScrape').addEventListener('click', async () => {
     const options = readOptions();
@@ -256,12 +268,17 @@
     renderCompanies();
 
     renderWarnings((results && results.meta.warnings) || []);
+    applyAppend();
 
     if (!jobs.length) { $('summary').textContent = 'Nessun risultato.'; return; }
     const m = results.meta;
+    const runs = (m.searches || []).length;
+    const pages = `pagine ${m.pagesScraped[0]}–${m.pagesScraped[1]}` + (m.totalResults ? ` di ~${m.totalResults} risultati totali` : '');
     $('summary').textContent =
-      `${jobs.length} annunci (pagine ${m.pagesScraped[0]}–${m.pagesScraped[1]}` +
-      (m.totalResults ? ` di ~${m.totalResults} risultati totali` : '') + ')' + (m.pagesFailed && m.pagesFailed.length ? ` — ⚠ pagine non lette: ${m.pagesFailed.join(', ')}` : '') + (m.cancelled ? ' — interrotto' : '');
+      (runs > 1
+        ? `${jobs.length} annunci da ${runs} estrazioni (ultima: ${m.added} nuovi su ${m.read} letti, ${pages})`
+        : `${jobs.length} annunci (${pages})`) +
+      (m.pagesFailed && m.pagesFailed.length ? ` — ⚠ pagine non lette: ${m.pagesFailed.join(', ')}` : '') + (m.cancelled ? ' — interrotto' : '');
 
     for (const j of jobs) {
       const tr = document.createElement('tr');
@@ -356,13 +373,32 @@
     download(`${filePrefix()}-aziende-${stamp()}.csv`, 'text/csv;charset=utf-8', toCsv(SSCompanies.COMPANY_COLUMNS, results.companies));
   });
 
-  // XLSX: un solo file con due fogli. "Aziende" per primo: è la tabella di lavoro dell'utente.
+  // Storico delle estrazioni unite con «Aggiungi ai risultati esistenti»
+  const SEARCH_COLUMNS = [
+    { key: 'date', label: 'Data' },
+    { key: 'searchTitle', label: 'Ricerca' },
+    { key: 'pageUrl', label: 'Link ricerca', link: true },
+    { key: 'totalResults', label: 'Risultati dichiarati', number: true },
+    { key: 'pages', label: 'Pagine' },
+    { key: 'read', label: 'Annunci letti', number: true },
+    { key: 'added', label: 'Nuovi', number: true }
+  ];
+  const searchRow = (r) => ({
+    ...r,
+    date: (r.scrapedAt || '').replace('T', ' ').slice(0, 16),
+    pages: (r.pagesScraped || []).join('–') + (r.cancelled ? ' (interrotta)' : '')
+  });
+
+  // XLSX: "Aziende" per primo (è la tabella di lavoro dell'utente), poi "Annunci"; "Estrazioni" solo per risultati uniti.
   $('btnXlsx').addEventListener('click', () => {
     if (!results) return;
-    const bytes = SSXlsx.buildXlsx([
+    const sheets = [
       { name: 'Aziende', columns: SSCompanies.COMPANY_COLUMNS, rows: results.companies || [] },
       { name: 'Annunci', columns: JOB_COLUMNS, rows: results.jobs.map(jobRow) }
-    ]);
+    ];
+    const searches = (results.meta && results.meta.searches) || [];
+    if (searches.length > 1) sheets.push({ name: 'Estrazioni', columns: SEARCH_COLUMNS, rows: searches.map(searchRow) });
+    const bytes = SSXlsx.buildXlsx(sheets);
     download(`${filePrefix()}-${stamp()}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes);
   });
 
@@ -461,6 +497,7 @@
       $('companyDetails').checked = options.companyDetails !== false;
       $('highlight').checked = options.highlight !== false;
       $('unlimited').checked = !!options.unlimited;
+      $('append').checked = !!options.append;
     }
     applyUnlimited();
     applyConcurrencyLimit(); // dopo le opzioni salvate: il massimo del sito vince

@@ -571,7 +571,22 @@
     return finishScrape({ byPage, failedPages, totalResults: pg.totalResults, opts, warnings, href, profile });
   }
 
-  /** Fase finale comune: dedup, dettagli e dati aziende opzionali, matching, salvataggio. */
+  const jobKey = (j) => j.id || j.url;
+  /** Campi già letti di un annuncio salvato da riusare se la nuova lettura non li ha (dettaglio, azienda, data). */
+  const KEEP_FIELDS = ['contractType', 'workType', 'salary', 'currency', 'postedAt', 'description', 'requirements', 'benefits', 'employmentType', 'companyInfo'];
+  /** Estrazioni ricordate nei risultati uniti (le più vecchie si scartano). */
+  const MAX_SEARCHES = 100;
+
+  /** Storico delle estrazioni di risultati salvati; quelli di versioni precedenti (senza storico) valgono come una. */
+  function previousSearches(prev) {
+    const m = prev.meta || {};
+    if (Array.isArray(m.searches)) return m.searches;
+    const n = (prev.jobs || []).length;
+    return [{ pageUrl: m.pageUrl || '', searchTitle: m.searchTitle || '', scrapedAt: m.scrapedAt || '', totalResults: m.totalResults || null,
+      pagesScraped: m.pagesScraped || [0, 0], pagesFailed: m.pagesFailed || [], cancelled: !!m.cancelled, read: n, added: n }];
+  }
+
+  /** Fase finale comune: dedup, unione opzionale coi risultati salvati, dettagli e dati aziende, matching, salvataggio. */
   async function finishScrape(ctx) {
     const { byPage, failedPages, totalResults, opts, warnings, href, profile } = ctx;
     // unione in ordine di pagina; dedup per id
@@ -584,12 +599,31 @@
     const firstPage = readPages.length ? Math.min(...readPages) : 0;
 
     let jobs = Array.from(byId.values());
+    const read = jobs.length;
+
+    // --- «Aggiungi ai risultati esistenti»: si riparte da quelli salvati per questo sito
+    const rKey = Sites.resultsKey(SITE);
+    const prev = opts.append ? ((await chrome.storage.local.get(rKey))[rKey] || null) : null;
+    const prevById = new Map(((prev && prev.jobs) || []).map((j) => [jobKey(j), j]));
+    if (prev) {
+      // annunci già salvati: si tengono i dati già letti (dettaglio, azienda) così non si riscaricano
+      for (const j of jobs) {
+        const old = prevById.get(jobKey(j));
+        if (old) for (const f of KEEP_FIELDS) if (!j[f] && old[f]) j[f] = old[f];
+      }
+      // aziende già note: un dettaglio in meno da scaricare
+      const infoByCompany = new Map();
+      for (const j of prev.jobs || []) if (j.companyInfo) infoByCompany.set(Companies.companyKey(j), j.companyInfo);
+      for (const j of jobs) if (!j.companyInfo && infoByCompany.has(Companies.companyKey(j))) j.companyInfo = infoByCompany.get(Companies.companyKey(j));
+    }
+    const added = jobs.filter((j) => !prevById.has(jobKey(j))).length;
 
 
     // --- arricchimento opzionale con le pagine di dettaglio
     if (opts.enrich && !state.cancel && SITE.fetchDetails !== false) {
       let done = 0;
-      await runPool(jobs.filter((j) => j.url), async (job) => {
+      const todo = jobs.filter((j) => j.url && !j.description); // con «Aggiungi» quelli già arricchiti non si riscaricano
+      await runPool(todo, async (job) => {
         try {
           const d = parseDetail(await fetchDoc(job.url), [], job.url);
           job.contractType = d.contractType || job.contractType;
@@ -605,7 +639,7 @@
         } catch (e) {
           warnings.push(`Dettaglio ${job.id}: ${e.message}`);
         }
-        await setState({ status: 'running', text: `Dettagli ${++done}/${jobs.length}…`, done, total: jobs.length });
+        await setState({ status: 'running', text: `Dettagli ${++done}/${todo.length}…`, done, total: todo.length });
       }, opts.concurrency, opts._pause || SITE.pause);
     }
 
@@ -626,29 +660,47 @@
       }, opts.concurrency, opts._pause || SITE.pause);
     }
 
-    // --- matching con il profilo
+    // --- unione con i risultati salvati: i nuovi dati vincono, gli annunci non ritrovati restano
+    if (prev) {
+      const fresh = new Set(jobs.map(jobKey));
+      jobs = jobs.concat((prev.jobs || []).filter((j) => !fresh.has(jobKey(j))));
+    }
+
+    // --- matching con il profilo (anche gli annunci già salvati: il profilo può essere cambiato)
     jobs = jobs.map((j) => ({ ...j, match: Match.computeMatch(j, profile) }));
     jobs.sort((a, b) => (b.match.score ?? -1) - (a.match.score ?? -1));
 
+    // una riga per estrazione: con «Aggiungi» lo storico continua, altrimenti riparte
+    const run = {
+      pageUrl: href,
+      searchTitle: visibleText(document.querySelector('h1')) || document.title,
+      scrapedAt: new Date().toISOString(),
+      totalResults: totalResults,
+      pagesScraped: [firstPage, lastPage],
+      pagesFailed: failedPages.sort((x, y) => x - y),
+      cancelled: state.cancel,
+      read,
+      added
+    };
+    const searches = (prev ? previousSearches(prev) : []).concat(run).slice(-MAX_SEARCHES);
     const results = {
       jobs,
       companies: Companies.buildCompanies(jobs, location.hostname),
       meta: {
-        pageUrl: href,
+        ...run,
         siteId: SITE.id,
         siteLabel: SITE.label,
-        searchTitle: visibleText(document.querySelector('h1')) || document.title,
-        totalResults: totalResults,
-        pagesScraped: [firstPage, lastPage],
-        pagesFailed: failedPages.sort((x, y) => x - y),
-        scrapedAt: new Date().toISOString(),
-        cancelled: state.cancel,
+        merged: !!prev,
+        searches,
         warnings: Array.from(new Set(warnings))
       }
     };
-    await chrome.storage.local.set({ [Sites.resultsKey(SITE)]: results });
+    await chrome.storage.local.set({ [rKey]: results });
     if (opts.highlight) highlightCards(jobs);
-    await setState({ status: 'done', text: `${jobs.length} annunci, ${results.companies.length} aziende estratti.`, done: 1, total: 1 });
+    const text = prev
+      ? `${jobs.length} annunci in tutto (${added} nuovi su ${read} letti), ${results.companies.length} aziende.`
+      : `${jobs.length} annunci, ${results.companies.length} aziende estratti.`;
+    await setState({ status: 'done', text, done: 1, total: 1 });
     return results;
   }
 
@@ -832,7 +884,8 @@
     }
     if (stop === 'end' && SITE.resultsCap && totalResults > SITE.resultsCap) {
       warnings.push(`La ricerca dichiara ${fmtN(totalResults)} risultati, ma ${SITE.label} ne mostra al massimo ~${fmtN(SITE.resultsCap)}: ` +
-        'per leggerli tutti restringi i filtri (data di pubblicazione, località, livello di esperienza) ed estrai una parte alla volta.');
+        'per leggerli tutti restringi i filtri (data di pubblicazione, località, livello di esperienza) ed estrai una parte alla volta ' +
+        'con «Aggiungi ai risultati esistenti» attivo.');
     }
     return finishScrape({ byPage, failedPages, totalResults, opts, warnings, href, profile });
   }
