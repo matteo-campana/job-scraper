@@ -162,6 +162,33 @@ test('Regno Unito, Spagna e Polonia: nomi locali, italiani e inglesi; ł → l; 
   assert.equal(G.locate('Paesino', 'Scozia', TABLE).approx, true);
 });
 
+test('Francia, Paesi Bassi e Belgio: nomi italiani, inglesi, francesi e olandesi; regioni metropolitane', () => {
+  const same = (a, b) => {
+    const pa = G.locate(a, '', TABLE), pb = G.locate(b, '', TABLE);
+    assert.ok(pa && pb && !pa.approx && !pb.approx, `${a} / ${b} non trovate`);
+    assert.deepEqual([pa.lat, pa.lon], [pb.lat, pb.lon], `${a} ≠ ${b}`);
+  };
+  same('Marsiglia', 'Marseille');
+  same('Lione', 'Lyon');
+  same('Tolosa', 'Toulouse');
+  same('Saint-Étienne', 'Saint Etienne');
+  same('Paris La Défense', 'La Défense');
+  same('Greater Paris Metropolitan Region', 'Paris');
+  same('Area metropolitana di Parigi', 'Paris');
+  same("L'Aia", 'Den Haag');
+  same('The Hague', "'s-Gravenhage");
+  same('Den Bosch', "'s-Hertogenbosch");
+  same('Anversa', 'Antwerpen');
+  same('Anvers', 'Antwerp');
+  same('Liegi', 'Liège');
+  same('Luik', 'Lüttich');
+  same('Gand', 'Ghent');
+  same('Lovanio', 'Leuven');
+  for (const [c, k] of [['Paesino', 'Nederland'], ['Paesino', 'Belgique'], ['Paesino', 'België'], ['Dorf', 'Frankreich']]) {
+    assert.equal(G.locate(c, k, TABLE).approx, true, k);
+  }
+});
+
 test('cities.json: chiavi già normalizzate e coordinate valide', () => {
   for (const group of ['cities', 'countries']) {
     for (const [k, p] of Object.entries(TABLE[group])) {

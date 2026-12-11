@@ -42,15 +42,29 @@
     vitoria: 'vitoria-gasteiz', castellon: 'castellon de la plana', 'las rozas': 'las rozas de madrid', pozuelo: 'pozuelo de alarcon',
     // Polonia
     varsavia: 'warszawa', warsaw: 'warszawa', cracovia: 'krakow', cracow: 'krakow', breslavia: 'wroclaw',
-    danzica: 'gdansk', posnania: 'poznan', stettino: 'szczecin'
+    danzica: 'gdansk', posnania: 'poznan', stettino: 'szczecin',
+    // Francia
+    marsiglia: 'marseille', lione: 'lyon', lyons: 'lyon', tolosa: 'toulouse', nizza: 'nice', strasburgo: 'strasbourg',
+    lilla: 'lille', digione: 'dijon', tolone: 'toulon', avignone: 'avignon', besanzone: 'besancon', 'saint etienne': 'saint-etienne',
+    'st-etienne': 'saint-etienne', 'paris la defense': 'la defense', 'sophia-antipolis': 'sophia antipolis', valbonne: 'sophia antipolis',
+    'cergy-pontoise': 'cergy', 'evry-courcouronnes': 'evry', 'ile-de-france': 'paris',
+    // Paesi Bassi
+    "l'aia": 'den haag', 'the hague': 'den haag', "'s-gravenhage": 'den haag', 's-gravenhage': 'den haag', 'la haye': 'den haag',
+    'den bosch': "'s-hertogenbosch", 's-hertogenbosch': "'s-hertogenbosch", 'bois-le-duc': "'s-hertogenbosch",
+    groninga: 'groningen', nimega: 'nijmegen', 'amsterdam-zuidoost': 'amsterdam',
+    // Belgio
+    anversa: 'antwerpen', anvers: 'antwerpen', antwerp: 'antwerpen', gand: 'gent', ghent: 'gent', bruges: 'brugge', bruggia: 'brugge',
+    liegi: 'liege', luik: 'liege', luttich: 'liege', lovanio: 'leuven', louvain: 'leuven', malines: 'mechelen', namen: 'namur',
+    ostenda: 'oostende', ostende: 'oostende', ostend: 'oostende', courtrai: 'kortrijk', alost: 'aalst',
+    'regione di bruxelles-capitale': 'bruxelles', 'brussels region': 'bruxelles', 'bruxelles-capitale': 'bruxelles'
   };
 
   /** Varianti da provare, dalla più precisa: "Garching bei München" → anche "garching"; "Alba (Cuneo)" → "alba"; "Area metropolitana di Londra" → "londra". */
   function candidates(city) {
     const full = normKey(city);
     const out = [full];
-    // LinkedIn: "Area metropolitana di Londra", "Greater Manchester Area", "Warsaw Metropolitan Area"
-    const metro = full.replace(/^(?:area metropolitana di|greater)\s+/, '').replace(/\s+(?:metropolitan\s+)?area$/, '').trim();
+    // LinkedIn: "Area metropolitana di Londra", "Greater Manchester Area", "Warsaw Metropolitan Area", "Greater Paris Metropolitan Region"
+    const metro = full.replace(/^(?:area metropolitana di|greater)\s+/, '').replace(/\s+(?:metropolitan\s+)?(?:area|region)$/, '').trim();
     if (metro && !out.includes(metro)) out.push(metro);
     for (const re of [/\s*\(.*$/, /\s*[,/|].*$/, /\s+bei\s.*$/]) {
       const cut = full.replace(re, '').trim();
