@@ -1,0 +1,1 @@
+Job Scraper & Matcher · [repository](https://github.com/matteo-campana/job-scraper) · licenza AGPL-3.0-or-later · le pagine di questa wiki sono versionate nella cartella [`wiki/`](https://github.com/matteo-campana/job-scraper/tree/main/wiki) del repository: correggile lì con una pull request.
