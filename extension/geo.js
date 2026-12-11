@@ -56,7 +56,17 @@
     anversa: 'antwerpen', anvers: 'antwerpen', antwerp: 'antwerpen', gand: 'gent', ghent: 'gent', bruges: 'brugge', bruggia: 'brugge',
     liegi: 'liege', luik: 'liege', luttich: 'liege', lovanio: 'leuven', louvain: 'leuven', malines: 'mechelen', namen: 'namur',
     ostenda: 'oostende', ostende: 'oostende', ostend: 'oostende', courtrai: 'kortrijk', alost: 'aalst',
-    'regione di bruxelles-capitale': 'bruxelles', 'brussels region': 'bruxelles', 'bruxelles-capitale': 'bruxelles'
+    'regione di bruxelles-capitale': 'bruxelles', 'brussels region': 'bruxelles', 'bruxelles-capitale': 'bruxelles',
+    // Svizzera
+    ginevra: 'geneve', geneva: 'geneve', genf: 'geneve', losanna: 'lausanne', lucerna: 'luzern', lucerne: 'luzern',
+    'st. gallen': 'st gallen', 'sankt gallen': 'st gallen', 'san gallo': 'st gallen', zug: 'zugo', bienne: 'biel',
+    'biel/bienne': 'biel', sciaffusa: 'schaffhausen', soletta: 'solothurn', neuenburg: 'neuchatel', sitten: 'sion',
+    coira: 'chur', rapperswil: 'rapperswil-jona', yverdon: 'yverdon-les-bains', 'zurich airport': 'kloten',
+    // Austria
+    salisburgo: 'salzburg', vienne: 'wien', 'klagenfurt am worthersee': 'klagenfurt', 'st. polten': 'sankt polten',
+    'st polten': 'sankt polten', krems: 'krems an der donau', 'wiener neudorf bei wien': 'wiener neudorf',
+    // Portogallo
+    lisbona: 'lisboa', lisbon: 'lisboa', lisbonne: 'lisboa', oporto: 'porto', gaia: 'vila nova de gaia'
   };
 
   /** Varianti da provare, dalla più precisa: "Garching bei München" → anche "garching"; "Alba (Cuneo)" → "alba"; "Area metropolitana di Londra" → "londra". */

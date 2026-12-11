@@ -189,6 +189,33 @@ test('Francia, Paesi Bassi e Belgio: nomi italiani, inglesi, francesi e olandesi
   }
 });
 
+test('Svizzera, Austria e Portogallo: nomi italiani, francesi, tedeschi e inglesi; omonimi lasciati al Paese', () => {
+  const same = (a, b) => {
+    const pa = G.locate(a, '', TABLE), pb = G.locate(b, '', TABLE);
+    assert.ok(pa && pb && !pa.approx && !pb.approx, `${a} / ${b} non trovate`);
+    assert.deepEqual([pa.lat, pa.lon], [pb.lat, pb.lon], `${a} ≠ ${b}`);
+  };
+  same('Ginevra', 'Genève');
+  same('Geneva', 'Genf');
+  same('Losanna', 'Lausanne');
+  same('Lucerna', 'Luzern');
+  same('St. Gallen', 'San Gallo');
+  same('Zug', 'Zugo');
+  same('Biel/Bienne', 'Biel');
+  same('Greater Zurich Area', 'Zürich');
+  same('Salisburgo', 'Salzburg');
+  same('Klagenfurt am Wörthersee', 'Klagenfurt');
+  same('St. Pölten', 'Sankt Pölten');
+  same('Lisbona', 'Lisboa');
+  same('Lisbon', 'Area metropolitana di Lisbona');
+  same('Oporto', 'Porto');
+  assert.equal(G.locate('Guimarães', '', TABLE).approx, false);
+  // "Baden" (Argovia o Bassa Austria) e "Cham" (Zugo o Baviera) sono ambigui: solo il centro del Paese indicato
+  assert.equal(G.locate('Baden, Aargau', 'Svizzera', TABLE).approx, true);
+  assert.equal(G.locate('Cham', 'Germania', TABLE).approx, true);
+  for (const k of ['Österreich', 'Suisse', 'Portugal']) assert.equal(G.locate('Dorf', k, TABLE).approx, true, k);
+});
+
 test('cities.json: chiavi già normalizzate e coordinate valide', () => {
   for (const group of ['cities', 'countries']) {
     for (const [k, p] of Object.entries(TABLE[group])) {
