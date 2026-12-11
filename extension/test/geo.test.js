@@ -136,6 +136,32 @@ test('merge: l\'indirizzo passa dalle righe aziende alla mappa', () => {
   assert.equal(rows[0].address, 'HDI-Platz 1, Hannover');
 });
 
+test('Regno Unito, Spagna e Polonia: nomi locali, italiani e inglesi; ł → l; aree metropolitane di LinkedIn', () => {
+  const same = (a, b) => {
+    const pa = G.locate(a, '', TABLE), pb = G.locate(b, '', TABLE);
+    assert.ok(pa && pb && !pa.approx && !pb.approx, `${a} / ${b} non trovate`);
+    assert.deepEqual([pa.lat, pa.lon], [pb.lat, pb.lon], `${a} ≠ ${b}`);
+  };
+  same('Varsavia', 'Warszawa');
+  same('Warsaw', 'Warszawa');
+  same('Kraków', 'Cracovia');
+  same('Wrocław', 'Breslavia');
+  same('Gdańsk', 'Danzica');
+  same('Łódź', 'Lodz');
+  same('Edimburgo', 'Edinburgh');
+  same('Area metropolitana di Londra', 'London');
+  same('Greater Manchester Area', 'Manchester');
+  same('Warsaw Metropolitan Area', 'Warszawa');
+  same('Siviglia', 'Sevilla');
+  same('Barcellona', 'Barcelona');
+  same('A Coruña', 'La Coruña');
+  same('Palma de Mallorca', 'Palma');
+  assert.equal(G.normKey('Łódź'), 'lodz');
+  assert.equal(G.locate('Leeds, England, United Kingdom', 'Regno Unito', TABLE).approx, false);
+  assert.equal(G.locate('Paesino', 'España', TABLE).approx, true, 'Paese in spagnolo → centroide');
+  assert.equal(G.locate('Paesino', 'Scozia', TABLE).approx, true);
+});
+
 test('cities.json: chiavi già normalizzate e coordinate valide', () => {
   for (const group of ['cities', 'countries']) {
     for (const [k, p] of Object.entries(TABLE[group])) {

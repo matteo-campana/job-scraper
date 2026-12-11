@@ -13,7 +13,7 @@
   /** Chiave di ricerca: minuscolo, senza diacritici ("München" → "munchen"), spazi compressi. */
   function normKey(s) {
     return String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
-      .replace(/ß/g, 'ss').replace(/\s+/g, ' ').trim();
+      .replace(/ß/g, 'ss').replace(/ł/g, 'l').replace(/\s+/g, ' ').trim(); // "Łódź" → "lodz" (ł non si scompone)
   }
 
   // ================================================================
@@ -31,13 +31,27 @@
     copenhagen: 'copenaghen', kobenhavn: 'copenaghen', kopenhagen: 'copenaghen',
     parigi: 'paris', bangalore: 'bengaluru',
     naples: 'napoli', florence: 'firenze', venice: 'venezia', padua: 'padova', mantua: 'mantova', syracuse: 'siracusa',
-    "reggio nell'emilia": 'reggio emilia', 'reggio di calabria': 'reggio calabria'
+    "reggio nell'emilia": 'reggio emilia', 'reggio di calabria': 'reggio calabria',
+    // Regno Unito (nomi italiani usati da LinkedIn in italiano, varianti inglesi)
+    edimburgo: 'edinburgh', 'greater london': 'london', 'greater manchester': 'manchester', newcastle: 'newcastle upon tyne',
+    'kingston upon hull': 'hull', derry: 'londonderry', 'st. albans': 'st albans', 'saint albans': 'st albans',
+    // Spagna
+    barcellona: 'barcelona', siviglia: 'sevilla', seville: 'sevilla', saragozza: 'zaragoza', saragossa: 'zaragoza',
+    cordova: 'cordoba', 'la coruna': 'a coruna', corunna: 'a coruna', 'palma de mallorca': 'palma', 'palma di maiorca': 'palma',
+    'las palmas': 'las palmas de gran canaria', donostia: 'san sebastian', 'donostia-san sebastian': 'san sebastian',
+    vitoria: 'vitoria-gasteiz', castellon: 'castellon de la plana', 'las rozas': 'las rozas de madrid', pozuelo: 'pozuelo de alarcon',
+    // Polonia
+    varsavia: 'warszawa', warsaw: 'warszawa', cracovia: 'krakow', cracow: 'krakow', breslavia: 'wroclaw',
+    danzica: 'gdansk', posnania: 'poznan', stettino: 'szczecin'
   };
 
-  /** Varianti da provare, dalla più precisa: "Garching bei München" → anche "garching"; "Alba (Cuneo)" → "alba". */
+  /** Varianti da provare, dalla più precisa: "Garching bei München" → anche "garching"; "Alba (Cuneo)" → "alba"; "Area metropolitana di Londra" → "londra". */
   function candidates(city) {
     const full = normKey(city);
     const out = [full];
+    // LinkedIn: "Area metropolitana di Londra", "Greater Manchester Area", "Warsaw Metropolitan Area"
+    const metro = full.replace(/^(?:area metropolitana di|greater)\s+/, '').replace(/\s+(?:metropolitan\s+)?area$/, '').trim();
+    if (metro && !out.includes(metro)) out.push(metro);
     for (const re of [/\s*\(.*$/, /\s*[,/|].*$/, /\s+bei\s.*$/]) {
       const cut = full.replace(re, '').trim();
       if (cut && !out.includes(cut)) out.push(cut);
