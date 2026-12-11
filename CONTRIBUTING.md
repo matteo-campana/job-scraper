@@ -197,5 +197,6 @@ revisione è approvata.
 ### Documentazione
 
 La documentazione utente e per sviluppatori è nella [wiki](wiki/Home.md), versionata nella cartella
-`wiki/` e modificabile con una pull request come il codice. Per pubblicarla sulla wiki di GitHub si
-usa `docs/tools/publish-wiki.sh` (vedi [Sviluppo e test](wiki/Sviluppo-e-test.md#pubblicare-questa-wiki)).
+`wiki/` e modificabile con una pull request come il codice. Dopo il merge su `main` il workflow
+`.github/workflows/wiki.yml` la pubblica da solo sulla wiki di GitHub: non modificare le pagine
+dall'interfaccia web, verrebbero sovrascritte (vedi [Sviluppo e test](wiki/Sviluppo-e-test.md#pubblicare-questa-wiki)).

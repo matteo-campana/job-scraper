@@ -6,6 +6,7 @@
 # Prerequisito: la wiki deve esistere. Su GitHub apri la scheda Wiki e crea la prima pagina
 # dall'interfaccia web: questo inizializza il repository .wiki.git. Poi lancia lo script.
 # Le pagine si modificano in wiki/ con una pull request; la wiki è solo una copia pubblicata.
+# Su GitHub lo lancia il workflow .github/workflows/wiki.yml a ogni push su main che tocca wiki/
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -32,4 +33,5 @@ if git diff --cached --quiet; then
 fi
 git commit --quiet -m "$MSG"
 git push --quiet
-echo "Wiki pubblicata: ${WIKI_URL%.wiki.git}/wiki"
+PUBLIC_URL="$(printf '%s' "${WIKI_URL%.wiki.git}" | sed -E 's#//[^/@]+@#//#')" # senza credenziali
+echo "Wiki pubblicata: $PUBLIC_URL/wiki"
