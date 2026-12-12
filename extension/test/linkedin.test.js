@@ -218,7 +218,7 @@ function boot({ pages = 3, works = true, startUrl = SEARCH_URL, enrichHtml = nul
   return { ...t, inner, decoy };
 }
 
-const FAST = { _timing: { scroll: 1, wait: 300 }, _pause: [1, 5] };
+const FAST = { _timing: { scroll: 1, wait: 300, next: 50 }, _pause: [1, 5] };
 const OPTS = { concurrency: 5, enrich: false, companyDetails: false, highlight: true, ...FAST };
 
 const drivingTests = async () => {
@@ -560,10 +560,11 @@ const sduiParseTests = async () => {
  * Pagina SDUI viva: `sizes[i]` card alla pagina i+1. "Avanti" sostituisce la lista e sparisce sull'ultima pagina.
  * `lazy`: all'inizio la colonna ha solo 10 card, le altre arrivano scorrendo lo scroller in fondo.
  */
-function bootSdui({ sizes = [25, 25, 10], startPage = 1, startUrl = SDUI_URL, lazy = false, enrichHtml = null, total, buttons } = {}) {
-  if (total === undefined) total = sizes.reduce((a, b) => a + b, 0); // null = nessun "N risultati"
+function bootSdui({ sizes = [25, 25, 10], startPage = 1, startUrl = SDUI_URL, lazy = false, enrichHtml = null, total, buttons, pinned = '', dropNextAt = 0 } = {}) {
+  if (total === undefined) total = sizes.reduce((a, b) => a + b, 0) + (pinned ? 1 : 0); // null = nessun "N risultati"
   const n = (p) => sizes[p - 1];
-  const dom = new JSDOM(sduiHtml({ total, buttons, cards: sduiCards(startPage, lazy ? 10 : n(startPage)), next: startPage < sizes.length }),
+  const pin = pinned ? sduiCard(pinned, 1) : ''; // `pinned`: annuncio promosso ripetuto in cima a ogni pagina
+  const dom = new JSDOM(sduiHtml({ total, buttons, cards: pin + sduiCards(startPage, lazy ? 10 : n(startPage)), next: startPage < sizes.length }),
     { url: startUrl, runScripts: 'outside-only' });
   const d = dom.window.document;
   const col = d.querySelector('[data-testid="lazy-column"]');
@@ -576,16 +577,15 @@ function bootSdui({ sizes = [25, 25, 10], startPage = 1, startUrl = SDUI_URL, la
       set(v) { if (v > 0) { scrolls++; if (col.children.length / 2 < n(page)) col.insertAdjacentHTML('beforeend', sduiCards(page, n(page), col.children.length / 2)); } }
     });
   }
-  const bindNext = () => {
-    const btn = d.querySelector('[data-testid="pagination-controls-next-button-visible"]');
-    if (!btn) return;
-    btn.addEventListener('click', () => {
-      page++;
-      col.innerHTML = sduiCards(page, n(page));
-      if (page >= sizes.length) btn.remove();
-    });
+  // `dropNextAt`: da quella pagina "Avanti" sparisce anche se ci sono altre pagine (restano i pulsanti numerati)
+  const btn = d.querySelector('[data-testid="pagination-controls-next-button-visible"]');
+  const go = (p) => {
+    page = p;
+    col.innerHTML = pin + sduiCards(page, n(page));
+    if (btn && (page >= sizes.length || (dropNextAt && page >= dropNextAt))) btn.remove();
   };
-  bindNext();
+  if (btn) btn.addEventListener('click', () => go(page + 1));
+  d.querySelectorAll('[data-testid^="pagination-indicator-"]').forEach((b) => b.addEventListener('click', () => go(parseInt(b.textContent, 10))));
   const decoy = { clicked: false };
   d.getElementById('decoy').addEventListener('click', () => { decoy.clicked = true; });
   const t = wire(dom, { enrichHtml });
@@ -652,6 +652,49 @@ const sduiDrivingTests = async () => {
     const w = b.store['results:linkedin'].meta.warnings.join(' ');
     assert.match(w, /dichiara 12\.345 risultati, ma LinkedIn ne mostra al massimo ~1\.000/);
     assert.match(w, /restringi i filtri.*Aggiungi ai risultati esistenti/);
+  });
+
+  await test('SDUI guidata: annuncio promosso ripetuto in cima a ogni pagina → il cambio pagina si vede lo stesso', async () => {
+    const b = bootSdui({ pinned: '4999999999' });
+    b.send({ type: 'SCRAPE', options: OPTS });
+    const st = await b.finished();
+    assert.equal(st.status, 'done', st.text);
+    const r = b.store['results:linkedin'];
+    assert.equal(r.jobs.length, 61);
+    assert.deepEqual(r.meta.pagesScraped, [1, 3]);
+    assert.deepEqual(r.meta.warnings, []);
+  });
+
+  await test('SDUI guidata: "Avanti" sparisce prima della fine → pulsante numerato della pagina dopo', async () => {
+    const sizes = [25, 25, 25, 25, 25, 25];
+    const b = bootSdui({ sizes, dropNextAt: 4, buttons: 6 });
+    b.send({ type: 'SCRAPE', options: OPTS });
+    const st = await b.finished();
+    assert.equal(st.status, 'done', st.text);
+    const r = b.store['results:linkedin'];
+    assert.equal(r.jobs.length, 150);
+    assert.deepEqual(r.meta.pagesScraped, [1, 6]);
+    assert.deepEqual(r.meta.warnings, []);
+  });
+
+  await test('SDUI guidata: niente "Avanti" né pulsanti con altri annunci dichiarati → avviso, non uno stop muto', async () => {
+    const b = bootSdui({ sizes: [25, 25, 25, 25, 25, 25], dropNextAt: 4, buttons: 2 });
+    b.send({ type: 'SCRAPE', options: OPTS });
+    const st = await b.finished();
+    assert.equal(st.status, 'done', st.text);
+    const r = b.store['results:linkedin'];
+    assert.equal(r.jobs.length, 100);
+    assert.equal(r.meta.warnings.length, 1);
+    assert.match(r.meta.warnings[0], /non mostra più «Avanti» dopo la pagina 4: letti 100 annunci su ~150.*pagina 5.*Aggiungi ai risultati esistenti/);
+  });
+
+  await test('Content.listChanged: prima card nuova, oppure almeno metà delle card nuove', () => {
+    const before = new Set(['a', 'b', 'c', 'd']);
+    assert.equal(Content.listChanged(before, []), false);
+    assert.equal(Content.listChanged(before, ['a', 'b', 'c', 'd']), false);
+    assert.equal(Content.listChanged(before, ['x', 'b', 'c', 'd']), true);
+    assert.equal(Content.listChanged(before, ['a', 'b', 'x', 'y']), true, 'promosso in cima');
+    assert.equal(Content.listChanged(before, ['a', 'b', 'c', 'x']), false);
   });
 
   await test('Content.maxPageButton: legge i numeri dei pulsanti, ignora "…" e i pulsanti senza numero', () => {

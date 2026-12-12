@@ -542,7 +542,8 @@
           pagination: ['.jobs-search-pagination', '[data-testid="pagination-controls-list"]'],
           paginationStatus: [],
           excludeAncestor: [],
-          nextButton: ['.jobs-search-pagination button.jobs-search-pagination__button--next', '.jobs-search-pagination button[aria-label="Visualizza pagina successiva"]', '.jobs-search-pagination button[aria-label*="successiva"]', '.jobs-search-pagination button[aria-label="View next page"]', '[data-testid="pagination-controls-next-button-visible"]'],
+          nextButton: ['.jobs-search-pagination button.jobs-search-pagination__button--next', '.jobs-search-pagination button[aria-label="Visualizza pagina successiva"]', '.jobs-search-pagination button[aria-label*="successiva"]', '.jobs-search-pagination button[aria-label="View next page"]', '[data-testid="pagination-controls-next-button-visible"]',
+            '[data-testid^="pagination-controls-next-button"]:not([data-testid$="-hidden"])'],
           scrollContainer: ['[componentkey="SearchResultsMainContent"]', '.scaffold-layout__list', '.jobs-search-results-list']
         }
       })

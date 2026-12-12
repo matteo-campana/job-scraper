@@ -722,11 +722,6 @@
     return m ? { current: parseInt(m[1], 10), total: parseInt(m[2], 10) } : null;
   }
 
-  const firstCardId = (root) => {
-    const c = queryAllFirst(root, SEL.results.card)[0];
-    return c ? extractJobId(c, '') : '';
-  };
-
   /** Attende che fn() ritorni un valore vero; null su timeout o annullamento. */
   async function waitFor(fn, timeout, step = 200) {
     const t0 = Date.now();
@@ -772,17 +767,57 @@
   const capHint = (opts) => (opts.unlimited ? '' : ' Attiva «Senza limite di pagine» per andare oltre.');
   const fmtN = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1000 → "1.000" (toLocaleString non separa le migliaia a 4 cifre)
 
-  /** Numero più alto tra i pulsanti/link numerati della paginazione ("1 2 3 … 40"), o null. */
-  function maxPageButton(root) {
+  /** Pulsanti/link numerati della paginazione ("1 2 3 … 40") → [{ n, el }]. */
+  function pageButtons(root) {
     const nav = queryFirst(root, SEL.results.pagination || []);
-    if (!nav) return null;
-    let max = 0;
+    if (!nav) return [];
+    const out = [];
     for (const el of nav.querySelectorAll('button, a')) {
       const t = clean(visibleText(el));
       const n = /^\d{1,4}$/.test(t) ? t : ((el.getAttribute('aria-label') || '').match(/^(?:Pagina|Page)\s+(\d{1,4})$/i) || [])[1];
-      if (n) max = Math.max(max, parseInt(n, 10));
+      if (n) out.push({ n: parseInt(n, 10), el });
     }
-    return max || null;
+    return out;
+  }
+
+  /** Numero più alto tra i pulsanti numerati della paginazione, o null. */
+  const maxPageButton = (root) => pageButtons(root).reduce((m, b) => Math.max(m, b.n), 0) || null;
+
+  /** Pulsante numerato della pagina `n` (riserva quando "Avanti" manca), o null. */
+  function pageButton(root, n) {
+    const b = pageButtons(root).find((x) => x.n === n);
+    return b && !b.el.disabled && b.el.getAttribute('aria-disabled') !== 'true' && b.el.getAttribute('aria-current') !== 'page' ? b.el : null;
+  }
+
+  /** ID delle card della lista (anche segnaposto: l'ID c'è già). */
+  const cardIds = (root) => queryAllFirst(root, SEL.results.card).map((c) => extractJobId(c, '')).filter(Boolean);
+
+  /**
+   * La lista è passata a un'altra pagina? La prima card nuova basta; se la prima è già vista (annuncio promosso
+   * ripetuto in cima a ogni pagina) serve che almeno metà delle card sia nuova.
+   */
+  function listChanged(before, ids) {
+    if (!ids.length) return false;
+    if (!before.has(ids[0])) return true;
+    return ids.filter((id) => !before.has(id)).length * 2 >= ids.length;
+  }
+
+  /**
+   * "Avanti"; se manca ma il conteggio dice che ci sono altri annunci, anche il pulsante numerato della pagina dopo.
+   * La paginazione arriva dopo la lista e può essere disegnata solo quando è visibile: in quel caso la si porta in
+   * vista e la si aspetta un poco.
+   */
+  async function findNext(root, page, timing, expectMore) {
+    let btn = nextButton(root);
+    if (btn || !expectMore) return btn;
+    const get = () => nextButton(root) || pageButton(root, page + 1);
+    const sc = queryFirst(root, SEL.results.scrollContainer || []);
+    if (sc) sc.scrollTop = sc.scrollHeight;
+    const nav = queryFirst(root, SEL.results.pagination || []);
+    if (nav && nav.scrollIntoView) nav.scrollIntoView({ block: 'end' });
+    btn = get() || await waitFor(get, timing.next);
+    if (sc) sc.scrollTop = 0;
+    return btn;
   }
 
   /** Risultati che il sito mostra davvero: LinkedIn ne pagina al massimo ~1000 (resultsCap) anche se ne dichiara di più. */
@@ -809,7 +844,7 @@
     const byPage = new Map();
     const failedPages = [];
     const maxPages = pageCap(opts);
-    const timing = { scroll: 400, wait: 10000, ...(opts._timing || {}) }; // _timing/_pause: solo per i test
+    const timing = { scroll: 400, wait: 10000, next: 4000, ...(opts._timing || {}) }; // _timing/_pause: solo per i test
     const pause = opts._pause || SITE.pause || [1500, 3500];
     const rootNow = () => rootOf(document);
 
@@ -849,7 +884,7 @@
     };
     await progress();
 
-    let stop = 'end'; // 'end' | 'cap' | 'timeout' | 'cancel'
+    let stop = 'end'; // 'end' | 'cap' | 'timeout' | 'nonext' | 'cancel'
     for (;;) {
       await loadAllCards(root, timing);
       const found = parseResultCards(root, href, warnings);
@@ -867,11 +902,19 @@
       const info = readPageInfo(root);
       if (info && info.current >= info.total) break; // ultima pagina dichiarata dal sito
       if (!info && countedLast && page >= countedLast) break; // ultima pagina stimata dal conteggio
-      const btn = nextButton(root);
-      if (!btn) break; // ultima pagina
-      const before = firstCardId(root);
+      const shown = shownResults(totalResults);
+      const btn = await findNext(root, page, timing, !!shown && seen.size < shown);
+      if (!btn) { // ultima pagina, o il sito non mostra più "Avanti"
+        if (shown && seen.size + perPage <= shown) {
+          stop = 'nonext';
+          warnings.push(`${SITE.label} non mostra più «Avanti» dopo la pagina ${page}: letti ${fmtN(seen.size)} annunci su ~${fmtN(shown)} dichiarati. ` +
+            `Per continuare apri a mano la pagina ${page + 1} della ricerca e rilancia l'estrazione con «Aggiungi ai risultati esistenti» attivo.`);
+        }
+        break;
+      }
+      const before = new Set(cardIds(root));
       btn.click();
-      const changed = await waitFor(() => { root = rootNow(); const id = firstCardId(root); return id && id !== before; }, timing.wait);
+      const changed = await waitFor(() => { root = rootNow(); return listChanged(before, cardIds(root)); }, timing.wait);
       if (!changed) {
         if (state.cancel) stop = 'cancel';
         else { stop = 'timeout'; failedPages.push(page + 1); warnings.push(`Pagina ${page + 1}: la lista non è cambiata dopo "Avanti" (timeout).`); }
@@ -882,7 +925,7 @@
       await progress();
       await jitter(pause[0], pause[1]);
     }
-    if (stop === 'end' && SITE.resultsCap && totalResults > SITE.resultsCap) {
+    if ((stop === 'end' || stop === 'nonext') && SITE.resultsCap && totalResults > SITE.resultsCap) {
       warnings.push(`La ricerca dichiara ${fmtN(totalResults)} risultati, ma ${SITE.label} ne mostra al massimo ~${fmtN(SITE.resultsCap)}: ` +
         'per leggerli tutti restringi i filtri (data di pubblicazione, località, livello di esperienza) ed estrai una parte alla volta ' +
         'con «Aggiungi ai risultati esistenti» attivo.');
@@ -1019,7 +1062,7 @@
 
   const api = {
     clean, visibleText, queryFirst, detectPageType, parseResultCards, getPagination, sanePageTotal, buildPageUrl,
-    pageSequence, runPool, nextButton, readPageInfo, maxPageButton, estimateLastPage, useSite, activeSite: () => SITE, parseDetail, parseCompany, extractCompanyPassport, companyIdFromUrl, findJobPosting, extractCardSalary, isSupportedHost
+    pageSequence, runPool, nextButton, readPageInfo, maxPageButton, pageButton, listChanged, estimateLastPage, useSite, activeSite: () => SITE, parseDetail, parseCompany, extractCompanyPassport, companyIdFromUrl, findJobPosting, extractCardSalary, isSupportedHost
   };
   root.SSContent = api;
   if (typeof module !== 'undefined') module.exports = api;

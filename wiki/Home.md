@@ -31,7 +31,7 @@ Tutto gira **nel tuo browser**, con la tua sessione: nessun server, nessun accou
 
 ## In breve
 
-- **Versione corrente**: 1.5.0 (`extension/manifest.json`).
+- **Versione corrente**: 1.5.1 (`extension/manifest.json`).
 - **Licenza**: [GNU AGPL v3 o successiva](https://github.com/matteo-campana/job-scraper/blob/main/LICENSE).
 - **Dipendenze a runtime**: nessuna, a parte Leaflet 1.9.4 incluso in `extension/vendor/leaflet/` per la mappa.
 - **Dipendenze di sviluppo**: Node.js e `jsdom` per i test; Playwright solo per rigenerare gli screenshot.

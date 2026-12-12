@@ -21,6 +21,7 @@
 | *Totale pagine letto dal DOM (…) incoerente con … risultati* | Il numero di pagine dichiarato non torna con i risultati. | Nessuna: l'estensione usa il valore corretto. |
 | *N card non ancora caricate (segnaposto) ignorate* | LinkedIn non ha disegnato alcune card. | Rilancia; se succede spesso, scorri la lista a mano prima di estrarre. |
 | *Pagina N: la lista non è cambiata dopo "Avanti" (timeout)* | Lettura guidata: il clic non ha caricato la pagina successiva in 10 s. | Controlla la connessione; non usare la scheda durante l'estrazione. |
+| *LinkedIn non mostra più «Avanti» dopo la pagina N* | Il conteggio dice che ci sono altri annunci, ma la paginazione non offre né «Avanti» né il numero della pagina dopo. | Apri a mano la pagina successiva e rilancia con *Aggiungi ai risultati esistenti*: si riparte da quella pagina. |
 | *Lette N pagine: mi fermo (limite di sicurezza…)* | Raggiunto il tetto del sito. | Restringi i filtri o attiva *Senza limite di pagine*. |
 | *La ricerca dichiara N risultati, ma LinkedIn ne mostra al massimo ~1000* | LinkedIn non pagina oltre ~1000 risultati. | Dividi la ricerca per filtri e unisci con *Aggiungi ai risultati esistenti*. |
 | *Dettaglio … / Azienda …: errore* | Un dettaglio non è stato scaricato. | Gli altri dati sono salvati; rilancia con *Aggiungi* per completare. |
